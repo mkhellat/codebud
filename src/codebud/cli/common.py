@@ -213,6 +213,29 @@ def unlock_project_index() -> None:
         os.environ["CODEBUD_RAG"] = "0"
 
 
+def thinker(args):
+    """The turn loop's ``think``: each model call under a progress
+    indicator that names the round ("round 2", "final reply")."""
+    from codebud.cli.display import ProgressIndicator
+
+    def think(label, call):
+        prog = ProgressIndicator(no_progress=no_progress(args), label=label)
+        prog.start()
+        try:
+            return call(prog.on_chunk)
+        finally:
+            prog.stop()
+
+    return think
+
+
+def print_notice(text: str) -> None:
+    """The turn loop's ``notice``: a round whose plan did not run."""
+    from codebud.cli.display import print_status, visible
+
+    print_status(visible(text))
+
+
 def reply_text(reply: str) -> str:
     """A model reply for stdout: control characters shown as escapes on a
     terminal, left as they are when piped (a script gets the raw text)."""

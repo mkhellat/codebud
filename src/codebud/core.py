@@ -12,21 +12,25 @@ privacy-first, local coding agent. It coordinates:
 - Sandbox execution
 - Regeneration logic
 
-AgentCore.handle_user_message(message) returns a plan, a chat reply or an
-error; the CLI drives everything else through its public methods.
+AgentCore.run_turn(message, execute) plays a user turn as the bounded
+rounds of the turn loop (codebud/loop.py); handle_user_message(message)
+only plans (round 1: a plan, a chat reply or an error, nothing runs). The
+CLI drives everything else through the public methods.
 
 This file contains no UI logic. It is purely the internal agent brain.
 """
 
+import json
 import os
 from collections.abc import Callable
 from typing import Any
 
+from . import loop
 from .executor import Executor
 from .llm_stub import (
     LLMUnavailable,
     ModelHeartbeat,
-    call_llm_answer,
+    call_llm_assess,
     call_llm_plain,
     list_models,
     num_ctx,
@@ -34,6 +38,7 @@ from .llm_stub import (
     summarize_conversation,
     warm_model_sync,
 )
+from .loop import step_summary
 from .memory import MemoryStore
 from .modes import MODES
 from .planner import LLMPlanner
@@ -42,8 +47,6 @@ from .rag.context import enabled as rag_enabled
 from .safety import SafetyEngine
 from .sandbox import Sandbox
 from .tools.tool_registry import ToolRegistry
-
-_SUMMARY_LIMIT = 80
 
 
 def model_integrity_problem(model: str) -> str | None:
@@ -64,29 +67,6 @@ def model_integrity_problem(model: str) -> str | None:
         return "cannot reach Ollama to check the model digests"
     problems = integrity.check_models(manifest, [model], digests)
     return problems[0] if problems else None
-
-
-def step_summary(step: dict[str, Any]) -> str:
-    """``tool(target)`` for a plan step, from its arguments: the path of a
-    file tool, a patch's target file, a command line, a search query."""
-    from .tools.patcher import patch_target
-
-    args = step.get("args") if isinstance(step.get("args"), dict) else {}
-    tool = str(step.get("tool", "?"))
-    if tool in ("file_read", "file_write"):
-        target = args.get("path", "")
-    elif tool == "patch":
-        target = patch_target(str(args.get("patch") or "")) or ""
-    elif tool == "command":
-        target = args.get("cmd", "")
-    elif tool == "web_search":
-        target = args.get("query", "")
-    else:
-        target = ""
-    target = " ".join(str(target).split())  # one line
-    if len(target) > _SUMMARY_LIMIT:
-        target = target[: _SUMMARY_LIMIT - 3] + "..."
-    return f"{tool}({target})"
 
 
 class AgentCore:
@@ -138,58 +118,59 @@ class AgentCore:
     # Public API
     # ----------------------------------------------------------------------
 
+    def run_turn(
+        self,
+        message: str,
+        execute: Callable[[int, list[dict[str, Any]], bool], loop.RoundResult],
+        *,
+        think: Callable | None = None,
+        notice: Callable[[str], None] | None = None,
+        budget: loop.LoopBudget | None = None,
+    ) -> loop.TurnResult:
+        """Play one user turn: bounded rounds of plan -> run -> observe,
+        ending with the model's reply (codebud/loop.py run_turn).
+
+        ``execute(round_number, steps, first)`` approves and runs a round's
+        steps and returns a loop.RoundResult; codebud.cli.steps.RoundRunner
+        is the one the CLI uses. Every step still goes through the executor
+        and so the safety engine, the scope guard, integrity and the
+        evidence recorder.
+        """
+        return loop.run_turn(self, message, execute, think=think, notice=notice, budget=budget)
+
     def handle_user_message(
         self,
         message: str,
         on_chunk: Callable[[str], None] | None = None,
     ) -> dict[str, Any]:
-        """Called when the user sends a message. Returns a plan or plan_error.
+        """Plan ``message`` without running anything: the turn's first round
+        only (`codebud plan`, plan mode, evaluation scripts).
 
-        ``on_chunk`` is forwarded to the LLM backend to drive a live progress
-        indicator in the CLI without coupling display logic to this class.
+        Returns the plan, {"status": "chat_reply", "reply": ...}, or an
+        error (plan_refused, plan_invalid, plan_error, llm_unavailable).
+        ``on_chunk`` is forwarded to the LLM backend to drive a live
+        progress indicator in the CLI without coupling display logic to
+        this class.
         """
-        self.last_user_message = message
-        # Project context from the index, if the project has one (phase 9).
-        self.last_context = retrieve(message, history=self._history) if self._rag else []
-        self._history.append({"role": "user", "content": message})
-
-        plan_output = self.planner.generate_plan(
-            message,
-            on_chunk=on_chunk,
-            history=self._history[:-1],  # exclude the turn we just appended
-            context_hits=self.last_context,
-        )
+        self.begin_turn(message)
+        plan_output = self.plan_round(message, on_chunk=on_chunk)
+        status = plan_output.get("status")
 
         # The mode or the safety policy forbids this plan, or the model's
         # steps miss required arguments: report it rather than chatting.
-        if plan_output.get("status") in ("plan_refused", "plan_invalid", "llm_unavailable"):
-            self._history.append({"role": "assistant", "content": plan_output["error"]})
+        if status not in ("ok", "reply"):
+            self.end_turn(str(plan_output.get("error", status)))
             return plan_output
 
         # The request needs no step: the planner answered it directly.
-        if plan_output.get("status") == "reply":
+        if status == "reply":
             reply = plan_output["reply"]
-            self._history.append({"role": "assistant", "content": reply})
-            return {"status": "chat_reply", "reply": reply}
-
-        # If planner failed, fall back to a plain-text conversational reply
-        if plan_output.get("status") != "ok":
-            try:
-                reply = call_llm_plain(
-                    message,
-                    history=self._history[:-1],
-                    on_chunk=on_chunk,
-                    context_block=context_block(self.last_context),
-                )
-            except LLMUnavailable as exc:
-                self._history.append({"role": "assistant", "content": str(exc)})
-                return {"status": "llm_unavailable", "error": str(exc)}
-            self._history.append({"role": "assistant", "content": reply or "(no reply)"})
+            self.end_turn(reply)
             return {"status": "chat_reply", "reply": reply}
 
         # Validate plan structure
         if not self._validate_plan(plan_output):
-            self._history.append({"role": "assistant", "content": "plan_error: malformed plan"})
+            self.end_turn("plan_error: malformed plan")
             return {"status": "plan_error", "error": "Planner returned malformed plan"}
 
         # Record a compact assistant turn so the model sees what it planned.
@@ -198,53 +179,89 @@ class AgentCore:
         # description must not carry into later prompts or /compact
         # summaries (security review M1).
         step_summaries = ", ".join(step_summary(s) for s in plan_output.get("plan", []))
-        self._history.append({"role": "assistant", "content": f"planned: {step_summaries}"})
-
+        self.end_turn(f"planned: {step_summaries}")
         return plan_output
 
-    def answer_after_steps(
-        self,
-        message: str,
-        records: list[dict[str, Any]],
-        on_chunk: Callable[[str], None] | None = None,
-    ) -> str:
-        """Read the results of the steps just run and answer ``message``.
+    # -- the turn loop's primitives (codebud/loop.py) ----------------------
 
-        ``records`` is StepsOutcome.records. Returns "" without a model call
-        when no step ran. The "planned: ..." history entry of this turn
-        becomes an outcome entry -- each step's tool and target (never the
-        model's free-text description, security review M1) and its status --
-        followed by the answer. Step outputs go into this one prompt only,
-        never into the history. If the model is unavailable the outcome entry
-        is kept and "" is returned.
+    def begin_turn(self, message: str) -> None:
+        """Start a turn: retrieve project context, record the request."""
+        self.last_user_message = message
+        # Project context from the index, if the project has one (phase 9).
+        self.last_context = retrieve(message, history=self._history) if self._rag else []
+        self._history.append({"role": "user", "content": message})
+
+    def plan_round(
+        self,
+        request: str,
+        observations: str = "",
+        *,
+        on_chunk: Callable[[str], None] | None = None,
+    ) -> dict[str, Any]:
+        """One model call of the turn: the planner prompt with the history
+        before this turn, the project context, ``observations`` (this
+        turn's step results so far) and ``request``.
+
+        In the first round (no observations), when the model gave no usable JSON, it is
+        asked once more for a plain-text reply, as before the loop.
         """
-        if not any(r.get("status") in ("ok", "failed") for r in records):
-            return ""
-        parts = []
-        for record in records:
-            result = record.get("result") or {}
-            status = record.get("status")
-            if status in ("ok", "failed") and "returncode" in result:
-                state = f"exit {result['returncode']}"
-            elif status == "ok":
-                state = "ok"
-            else:
-                state = "not run" if status == "unconfirmed" else str(status)
-            parts.append(f"{step_summary(record.get('step') or {})} -> {state}")
-        entry = {"role": "assistant", "content": "ran: " + "; ".join(parts)}
-        if self._history and self._history[-1]["content"].startswith("planned:"):
-            self._history[-1] = entry
-        else:
-            self._history.append(entry)
+        plan_output = self.planner.generate_plan(
+            request,
+            on_chunk=on_chunk,
+            history=self._history[:-1],  # exclude this turn's request
+            context_hits=self.last_context,
+            observations=observations,
+        )
+        if plan_output.get("status") != "plan_error" or observations:
+            return plan_output
         try:
-            reply = call_llm_answer(
-                message, records, history=self._history[:-2], on_chunk=on_chunk
-            ).strip()
-        except LLMUnavailable:
-            return ""
-        if reply:
-            entry["content"] += f"\n{reply}"
-        return reply
+            reply = call_llm_plain(
+                request,
+                history=self._history[:-1],
+                on_chunk=on_chunk,
+                context_block=context_block(self.last_context),
+            )
+        except LLMUnavailable as exc:
+            return {"status": "llm_unavailable", "error": str(exc)}
+        return {"status": "reply", "reply": reply or "(no reply)"}
+
+    def assess_round(
+        self,
+        request: str,
+        observations: str,
+        *,
+        final: bool = False,
+        on_chunk: Callable[[str], None] | None = None,
+    ) -> dict[str, Any]:
+        """After a round's steps ran: one answer-shaped model call (not the
+        planner prompt) that either answers the request from the
+        observations ({"status": "answer", "answer"}) or says what is still
+        missing ({"status": "more", "missing"}). ``final``: only an answer
+        is possible. Unusable output is {"status": "assess_error"}."""
+        try:
+            raw = call_llm_assess(
+                request,
+                observations,
+                history=self._history[:-1],
+                final=final,
+                on_chunk=on_chunk,
+            )
+        except LLMUnavailable as exc:
+            return {"status": "llm_unavailable", "error": str(exc)}
+        try:
+            out = json.loads(raw)
+        except Exception:
+            return {"status": "assess_error", "error": "LLM returned invalid JSON"}
+        if isinstance(out, dict):
+            if out.get("status") == "answer" and str(out.get("answer") or "").strip():
+                return {"status": "answer", "answer": str(out["answer"])}
+            if not final and out.get("status") == "more" and str(out.get("missing") or "").strip():
+                return {"status": "more", "missing": str(out["missing"])}
+        return {"status": "assess_error", "error": "LLM returned an unusable assessment"}
+
+    def end_turn(self, content: str) -> None:
+        """End a turn: record the assistant's entry (loop.history_entry)."""
+        self._history.append({"role": "assistant", "content": content})
 
     def clear_history(self) -> None:
         """Wipe the conversation history (used by /clear in chat mode)."""
@@ -265,6 +282,11 @@ class AgentCore:
     def confirmation_reason(self, step: dict[str, Any]) -> str | None:
         """Why ``step`` needs a "y" in auto mode and `run` (None: it does not)."""
         return self.safety.confirmation_reason(step)
+
+    def is_harmless(self, step: dict[str, Any]) -> bool:
+        """Whether ``step`` only reads (file_read, a harmless-list command):
+        in ask mode, later rounds of a turn run such steps without asking."""
+        return self.safety.is_harmless(step)
 
     def get_rag(self) -> bool:
         """Whether requests get project context from the index."""

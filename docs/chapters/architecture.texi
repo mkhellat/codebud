@@ -65,8 +65,19 @@ plain Python dicts.  No subsystem imports from the CLI layer.
 @node The Agent Loop
 @section The Agent Loop
 @cindex agent loop
+@cindex turn loop
+@cindex rounds
 
-This is the full sequence of events for @command{codebud run "your request"}:
+A request is a @dfn{turn}, played as a bounded sequence of @dfn{rounds}
+by @code{codebud.loop.run_turn()} (@code{AgentCore.run_turn()}).  In every
+round the model gets the planner prompt with this turn's
+@dfn{observations} so far, and answers with exactly one of
+@code{@{"status": "reply", "reply": ...@}} (the turn ends) or
+@code{@{"status": "ok", "plan": [...]@}} (the steps run and their results
+become observations).  After each round whose steps ran, a second call
+with a different, answer-shaped prompt @dfn{assesses} the results: it
+answers the request or says what is still missing.  This is the sequence for
+@command{codebud run "your request"}:
 
 @enumerate
 @item
@@ -76,84 +87,118 @@ This is the full sequence of events for @command{codebud run "your request"}:
 @code{MemoryStore} → @code{LLMPlanner} → @code{Executor}.
 
 @item
-@strong{CLI} starts the @code{ProgressIndicator} thread, then calls
-@code{AgentCore.handle_user_message(message, on_chunk=...)}.
+@strong{CLI} calls @code{AgentCore.run_turn(message, execute, think=...,
+notice=...)}.  @code{execute} is a @code{RoundRunner}
+(@file{cli/steps.py}): it prints a round's plan, approves its steps as the
+mode says and runs them.  @code{think} wraps each model call in the
+progress indicator, labelled with the round; @code{notice} prints a round
+whose plan did not run.  The loop itself neither prints nor asks.
 
 @item
-@strong{AgentCore} searches the project index, if the project has one
-(@code{codebud.rag.context.retrieve()}), and delegates to
-@code{LLMPlanner.generate_plan(message, history, context_hits)}.
+@strong{AgentCore} (@code{begin_turn}) searches the project index, if the
+project has one (@code{codebud.rag.context.retrieve()}), and records the
+request in the history.
 
 @item
-@strong{LLMPlanner} calls @code{_build_prompt()}, which embeds the tool
-catalogue (from @code{ToolRegistry.describe_tools()}) and safety rules
-(from @code{SafetyEngine.describe_rules()}) into a structured few-shot
-prompt, followed by the conversation history and then the retrieved
-project context, right before the request (so everything above it stays
-the same between turns and Ollama's prompt cache covers it).  The context
-is fenced by a random tag per request, so text in a file cannot fake the
-end of it, and the history holds what each step did (@code{tool(target)},
-from its arguments), not the model's description of it.
+@strong{Each round} (@code{AgentCore.plan_round}) calls
+@code{LLMPlanner.generate_plan(message, history, context_hits,
+observations)}.  @code{_build_prompt()} embeds the tool catalogue (from
+@code{ToolRegistry.describe_tools()}) and safety rules (from
+@code{SafetyEngine.describe_rules()}) into a structured few-shot prompt,
+followed by the conversation history, the retrieved project context and
+the observations, right before the request --- so everything above them
+stays the same between rounds and turns, and Ollama's prompt cache covers
+it.  The context is fenced by a random tag per request, so text in a file
+cannot fake the end of it.  The observations block is framed as data, not
+instructions.
 
 @item
 @strong{LLMPlanner} calls @code{call_llm(prompt, on_chunk=...)} via the
-LLM stub.  Tokens stream back from Ollama; each fragment is forwarded to
-@code{on_chunk}, which updates the progress display.
+LLM stub, strips any Markdown code fences and parses the JSON.  Ollama is
+sent a JSON schema with the request (@code{format}) and enforces it while
+generating: a reply, a plan or a plan error (the OpenAI backend does not
+take the schema).  In the first round only, unparsable output gets one retry with a minimal
+JSON-only prompt; if that fails too, @code{AgentCore} asks the model for a
+plain conversational answer instead (@code{call_llm_plain()}), which
+becomes the reply.
 
 @item
-@strong{LLMPlanner} strips any Markdown code fences from the raw output
-and attempts @code{json.loads()}.  If parsing fails, it retries once
-with a minimal JSON-only prompt.  If the plan parses but a step misses an
-argument its tool requires, it retries once with the same prompt plus a
-note of what was wrong, then returns @code{plan_invalid}.  If parsing
-fails again, it returns
-@code{@{"status": "plan_error", ...@}}, and @code{AgentCore} asks the model
-for a plain conversational answer instead (@code{call_llm_plain()}, given
-the same project context and asked to cite files from it), returned as
-@code{@{"status": "chat_reply", "reply": ...@}}.  A plan rejected by the
-agent mode or the safety policy comes back as @code{plan_refused}, and an
-invalid one as @code{plan_invalid}; both are reported as such.
+@strong{LLMPlanner} validates a plan: every step has @code{id},
+@code{description}, @code{tool} and @code{args}; the tool exists; it has
+its required arguments; the agent mode and @code{SafetyEngine.validate_step(step)}
+allow it.  A plan that fails is returned as @code{plan_invalid} or
+@code{plan_refused} with the reason and is not run: the loop records it as
+an observation (@samp{round 1: plan not run: @var{reason}}) and the model
+sees it in the next round --- whatever the reason was.
 
 @item
-@strong{LLMPlanner} validates the parsed JSON:
-@code{_validate_plan_structure()} checks that every step has @code{id},
-@code{description}, @code{tool}, and @code{args}; that the named tool
-exists in the registry; and that @code{SafetyEngine.validate_step(step)}
-passes.
-
-@item
-@strong{AgentCore} re-validates the returned plan with
-@code{_validate_plan()} (same checks, defence-in-depth).
-
-@item
-@strong{CLI} receives the validated plan dict and prints it, then runs
-the steps one at a time with @code{Executor.execute_plan()}.
-@command{run} asks before each powerful command and web search unless
-@option{--yes} is given (every step with @option{-i};
-@code{AgentCore.confirmation_reason(step)} says which steps and why).  @command{chat} first asks
-@samp{Run this plan? [y/N/r(evise)]}, then prompts per step depending on
-the agent mode (@pxref{Agent Modes}).
-
-@item
-@strong{Executor} iterates the step list.  For each step it first asks
+@strong{RoundRunner} runs the steps one at a time with
+@code{Executor.execute_plan()}.  For each step the executor asks
 @code{SafetyEngine.may_execute(step)} (refusing with @code{step_refused}),
-then calls @code{ToolRegistry.get(tool_name).run(args)}.  For @code{command} steps
-this delegates to @code{Sandbox.run_command(cmd)}.
+the registered checks (an engagement's scope guard and fence, integrity
+pinning) and the evidence recorder, then calls
+@code{ToolRegistry.get(tool_name).run(args)}; @code{command} steps go to
+@code{Sandbox.run_command(cmd)}, without a shell.  @code{MemoryStore}
+records each step.  The first step that fails or is refused ends the
+round; the rest are recorded as not run.  Each step's record (status,
+output, error) is an observation.
 
 @item
-@strong{Executor} calls @code{MemoryStore.add_snapshot(step, result)}
-after each completed step.  The snapshot is persisted to
-@file{$XDG_DATA_HOME/codebud/memory/entries.jsonl} immediately.
+@strong{Approval} per round: in @code{ask} mode the turn's first plan is
+reviewed (@command{chat}: @samp{Run this plan? [y/N/r(evise)]}) and each
+step is asked; later rounds run read-only steps
+(@code{SafetyEngine.is_harmless(step)}: @code{file_read}, a command on the
+harmless list that is not powerful and needs no network) without asking
+and ask for everything else.  @code{auto} and @code{full-auto} apply their
+rules (@code{AgentCore.confirmation_reason(step)}) in every round.
 
 @item
-@strong{Executor} stops and returns a @code{step_error} dict if any step
-returns a non-zero @code{returncode} or raises an exception.
+@strong{Observations} (@code{loop.format_observations()}): one line per
+step, @samp{round @var{k}, step @var{n}: tool(target) -> status}, with its
+output indented; secrets masked; bounded by the turn's budget
+(@code{loop.LoopBudget}: at most 3 rounds that run steps, and 30% of
+@env{CODEBUD_NUM_CTX} for step output, the largest outputs cut first,
+head and tail kept).
 
 @item
-@strong{CLI} prints each step's outcome: full stdout in @command{run} and
-@command{plan -x}; in @command{chat} a 15-line preview (full with
-@option{--verbose}, or afterwards with @code{/output}).
+@strong{Assessment} (@code{AgentCore.assess_round()}, after each round
+that ran steps, unless the rounds are used up): one call with an
+answer-shaped prompt --- the identity facts, the conversation history, the
+observations framed as data, the request, and the instruction to either
+answer from these results or say what is still missing --- not the planner
+prompt, which asks for a plan first and makes a small model plan again
+instead of answering.  Ollama is sent a schema (@code{ASSESS_SCHEMA}) that
+allows only @code{@{"status": "answer", "answer": ...@}}, which ends the
+turn with that text, or @code{@{"status": "more", "missing": ...@}}.  The
+@code{missing} note is added to the observations as @samp{after round
+@var{k}, still missing: @dots{}} and the next round plans with it.
+Unusable output is treated as @code{more} with no note.
+
+@item
+@strong{Stopping}: a reply or an answer ends the turn.  When the rounds
+are used up, a round's plan repeats an earlier one of the turn (no
+progress) or you answer @kbd{q} at a step, one @emph{final call} runs: the
+assessment prompt with the instruction to answer now and say what could
+not be found out, and a schema (@code{ANSWER_SCHEMA}) that allows only an
+answer.  If that gives no answer either, the turn ends with an honest
+fallback text.
+
+@item
+@strong{History} (@code{AgentCore.end_turn}): one assistant entry per
+turn, a line per round built only from each step's tool and target and its
+status (@code{loop.history_entry()}, never the model's descriptions,
+security review M1, and never step output), then the reply.
+
+@item
+@strong{CLI} prints the plans (@samp{Plan (@var{n} steps)}, then
+@samp{Round @var{k} (@var{n} steps)}), each step's outcome (full stdout in
+@command{run} and @command{plan -x}; in @command{chat} a 15-line preview),
+and the reply: on standard output in @command{run}, as
+@samp{Codebud: @dots{}} in @command{chat}.
 @end enumerate
+
+@command{codebud plan} and plan mode call @code{handle_user_message()}
+instead: round 1 only, nothing runs.
 
 
 @node AgentCore
@@ -161,22 +206,36 @@ returns a non-zero @code{returncode} or raises an exception.
 @cindex AgentCore
 
 @code{AgentCore} is the entry point for all agent work.  The CLI creates
-one instance and calls @code{handle_user_message()} once per turn.  In
-@command{chat} mode the same instance is reused across turns so that
-@code{MemoryStore} accumulates a session history.
+one instance and calls @code{run_turn()} once per turn (@pxref{The Agent
+Loop}).  In @command{chat} mode the same instance is reused across turns so
+that @code{MemoryStore} accumulates a session history.
 
 @strong{Public API:}
 
 @table @code
+@item run_turn(message, execute, think=None, notice=None, budget=None)
+Play one turn: rounds of plan, run (through @code{execute(round, steps,
+first)}, which returns a @code{loop.RoundResult}), observe, until the
+model replies.  Returns a @code{loop.TurnResult}: @code{status}
+(@code{reply}, @code{fallback}, @code{stopped}, @code{plan_error},
+@code{llm_unavailable}), @code{reply}, @code{error} and the
+@code{rounds} with every step's record.
 @item handle_user_message(message, on_chunk=None)
-Generate a plan and return it.  Never executes steps.
+Round 1 only: generate a plan and return it.  Never executes steps.
 Returns @code{@{"status": "ok", "plan": [...]@}},
-@code{@{"status": "chat_reply", "reply": "..."@}} when no valid plan could
-be made, @code{@{"status": "plan_refused", "error": "..."@}} when the agent
-mode or the safety policy forbids a step (the error names it and says
-why), @code{@{"status": "plan_invalid", "error": "..."@}} when steps still
-miss required tool arguments after one retry, or
+@code{@{"status": "chat_reply", "reply": "..."@}} when no step is needed or
+no valid plan could be made, @code{@{"status": "plan_refused", "error":
+"..."@}} when the agent mode or the safety policy forbids a step (the
+error names it and says why), @code{@{"status": "plan_invalid", "error":
+"..."@}} when steps miss required tool arguments, or
 @code{@{"status": "plan_error", ...@}} for a malformed plan.
+@item begin_turn(message), plan_round(request, observations), assess_round(request, observations, final=False), end_turn(entry)
+The turn loop's primitives: record the request and retrieve context; one
+planning call of the turn; one assessment call (an answer, or what is
+still missing; with @code{final} only an answer); record the assistant's history entry.
+@item is_harmless(step), confirmation_reason(step)
+Whether a step only reads (run unasked in later rounds of an @code{ask}
+mode turn), and why a step needs a confirmation.
 @item get_history(), clear_history(), undo_last_turn(), restore_history(history)
 Read and change the conversation history (@code{/history}, @code{/clear},
 @code{/undo}, @option{--resume}).
@@ -208,15 +267,20 @@ Source: @file{src/codebud/core.py}
 @subsection Prompt construction
 
 @code{_build_prompt()} trims the conversation history to fit the context
-window and @code{_render_prompt()} assembles the prompt from these
-sections, followed by the agent-mode note (edit mode only), the history and
-the request:
+window and @code{_render_prompt()} assembles the prompt.  Its first line
+states facts: the agent is Codebud, a local coding agent working in this
+project, running @var{model} via @var{backend} (@env{OLLAMA_MODEL} via
+Ollama, or the OpenAI model; left out when no model is known).  Then come
+these sections, followed by the agent-mode note (edit mode only), the
+history, the project context, this turn's observations and the request:
 
 @enumerate
 @item
-@strong{Critical rules} --- seven numbered instructions telling the model
-to output only JSON and to pick the right tool for each operation (e.g.
-``use @code{command} not @code{file_read} to list directories'').
+@strong{Critical rules} --- nine numbered instructions about the output
+format and the tools: output only JSON, pick the right tool for each
+operation (e.g. ``use @code{command} not @code{file_read} to list
+directories''), commands run without a shell.  Nothing about what to
+answer.
 
 @item
 @strong{Available tools} --- the output of @code{ToolRegistry.describe_tools()},
@@ -227,13 +291,19 @@ which lists each tool name, its description, and its @code{usage_hint}.
 which lists the harmless and powerful commands and the trusted sequences.
 
 @item
-@strong{Response format} --- the exact JSON schema expected.
+@strong{Response format} --- the exact JSON schema expected (a plan, a
+reply, or @code{plan_error}), and that after a plan's steps run their
+results appear under @samp{OBSERVATIONS} and the model responds again.
 
 @item
-@strong{Few-shot examples} --- five worked examples covering: list files,
-run tests, write a file, a multi-step read-and-patch task, and a
-@code{plan_error} for unsupported requests.
+@strong{Few-shot examples} --- worked examples of the format: a command,
+running tests, writing a file, a multi-step read-and-patch task, a
+@code{plan_error} for unsupported requests, and a direct reply.
 @end enumerate
+
+The planner prompt is used for planning only: the assessment after a round
+and the final call use their own answer-shaped prompt
+(@code{llm_stub.call_llm_assess()}).
 
 @subsection Retry logic
 
@@ -241,14 +311,19 @@ run tests, write a file, a multi-step read-and-patch task, and a
 
 @enumerate
 @item
-First call with the full prompt.  If @code{json.loads()} succeeds and the
-plan validates, it is returned immediately.  If parsing fails, @code{None}
-is returned from @code{_attempt()} to signal a retry.
+First call with the full prompt.  If @code{json.loads()} succeeds, the plan
+or reply is returned (a plan that fails validation comes back as
+@code{plan_invalid} or @code{plan_refused} with its steps, for the loop to
+show to the model).  If parsing fails, @code{None} is returned from
+@code{_attempt()} to signal a retry.
 
 @item
-Retry with @code{_build_retry_prompt()}: a minimal two-paragraph prompt
-that says only ``output valid JSON'' and lists the tool names.  Most
-models that returned prose on the first try respond correctly here.
+In the first round only, a retry with @code{_build_retry_prompt()}: a
+minimal two-paragraph prompt that says only ``output valid JSON'' and
+lists the tool names.  Most models that returned prose on the first try
+respond correctly here.  In later rounds this prompt would lose the
+observations, so unparsable output is reported instead and becomes an
+observation.
 
 @item
 If both attempts fail, @code{plan_error: "LLM returned invalid JSON"} is
@@ -259,13 +334,15 @@ An empty LLM response short-circuits the retry: it returns
 @code{plan_error: "LLM returned empty output"} immediately without a
 second call.
 
-The prompt includes up to the last six conversation turns.  Before sending,
-@code{_build_prompt()} checks the estimated size against the context window
-(@env{CODEBUD_NUM_CTX} minus a 1,024-token reserve for the answer) and drops
-the oldest turns until it fits, so the instructions at the start of the
-prompt are never truncated by Ollama.  When nothing needs dropping the
-prompt is byte-for-byte unchanged, which keeps Ollama's cached prompt
-prefix valid between turns.
+The prompt includes up to the last six conversation entries.  Before
+sending, @code{_build_prompt()} checks the estimated size against the
+context window (@env{CODEBUD_NUM_CTX} minus a 1,024-token reserve for the
+answer) and drops retrieved context, then the oldest entries, until it
+fits, so the instructions at the start of the prompt are never truncated
+by Ollama.  The observations are kept: they are already bounded by the
+turn's budget (30% of the window).  When nothing needs dropping the
+prompt's start is byte-for-byte unchanged, which keeps Ollama's cached
+prompt prefix valid between rounds and turns.
 
 @noindent
 Source: @file{src/codebud/planner.py}
@@ -288,7 +365,8 @@ words, not string prefixes); some arguments are refused regardless
 (@code{find -exec}, @code{python -c}, @dots{}; @pxref{The Safety Engine}).
 A rejected step fails the whole plan, which comes back as
 @code{plan_refused} naming the step and the reason
-(@code{SafetyEngine.refusal_reason(step)}).
+(@code{SafetyEngine.refusal_reason(step)}); the turn loop shows that to
+the model in its next round, and nothing of the plan runs.
 
 All other tool types (@code{file_write}, @code{file_read}, @code{patch},
 @code{web_search}, @code{search_embeddings}) are accepted
@@ -565,7 +643,9 @@ layer.
 src/codebud/                   the package
 ├── __main__.py        python -m codebud
 ├── core.py            AgentCore orchestrator
+├── loop.py            the turn loop: rounds, observations, budget, history
 ├── planner.py         LLMPlanner (prompt + parse + retry)
+├── persona.py         identity facts: codebud, model and backend, project
 ├── executor.py        Executor (step-by-step runner)
 ├── privacy.py         privacy level: locked / private / trusted
 ├── profiles.py        named profiles: mode + privacy (+ policy, prompt)
