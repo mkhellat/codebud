@@ -183,6 +183,7 @@ class Session:
         self.updated: str = data.get("updated", "")
         self.model: str = data.get("model", "")
         self.mode: str = data.get("mode", "")
+        self.effort: str = data.get("effort", "")
         self.privacy: str = data.get("privacy", "")
         self.profile: str = data.get("profile", "")
         self.history: list[dict[str, str]] = list(data.get("history", []))
@@ -241,8 +242,9 @@ class Session:
         mode: str = "",
         privacy: str = "",
         profile: str = "",
+        effort: str = "",
     ) -> None:
-        """Checkpoint ``history``, ``model`` and agent ``mode`` atomically.
+        """Checkpoint ``history``, ``model``, agent ``mode`` and effort level atomically.
 
         Secrets in the history are masked first (redact.py); the caller's
         live history is not changed.
@@ -250,6 +252,7 @@ class Session:
         self.history = for_storage(list(history))
         self.model = model
         self.mode = mode
+        self.effort = effort
         # Recorded so a session can be reviewed; never restored on resume
         # (a resumed chat must not silently become "trusted"), like the profile.
         self.privacy = privacy
@@ -287,6 +290,7 @@ class Session:
             "updated": self.updated,
             "model": self.model,
             "mode": self.mode,
+            "effort": self.effort,
             "privacy": self.privacy,
             "profile": self.profile,
             "history": self.history,

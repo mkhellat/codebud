@@ -71,6 +71,8 @@ tests/
 ├── test_core.py                 AgentCore: models, /compact, context usage
 ├── test_crypto.py               age key: passphrase, lock/unlock, files
 │                                and lines (skips without pyrage)
+├── test_effort.py               effort levels: budgets, setting precedence,
+│                                output share of num_ctx
 ├── test_embeddings.py           deterministic stub, no silent fallback
 ├── test_encrypt_existing.py     key encrypt-existing: backup first, in
 │                                place, open sessions skipped, asks

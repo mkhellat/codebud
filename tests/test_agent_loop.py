@@ -638,3 +638,138 @@ def test_identity_block_states_facts(monkeypatch):
     assert str(root) in block and root.name in block
     assert "without a shell" in block
     assert "never" not in block.lower()
+
+
+# -- the review pass (medium and high effort) ------------------------------------
+
+
+def _confirmed():
+    return {"status": "confirmed"}
+
+
+def _corrected(text):
+    return {"status": "corrected", "answer": text}
+
+
+def _reviewing(rounds=5):
+    return LoopBudget(rounds=rounds, output_share=0.40, review=True)
+
+
+def test_no_review_at_low_effort(agent, model):
+    _stub_executor(agent)
+    model["queue"] = [_plan("ls")]
+    model["assess"] = [_answer("two files")]
+    turn, _runner, _ = _turn(agent)  # no budget: the current level, low
+    assert turn.reply == "two files"
+    assert model["assess_schemas"] == [llm_stub.ASSESS_SCHEMA]
+
+
+def test_a_confirmed_review_keeps_the_draft(agent, model):
+    _stub_executor(agent, {"ls": "a.txt"})
+    model["queue"] = [_plan("ls")]
+    model["assess"] = [_answer("one file"), _confirmed()]
+    turn, _runner, _ = _turn(agent, budget=_reviewing())
+    assert (turn.status, turn.reply) == ("reply", "one file")
+    assert model["assess_schemas"] == [llm_stub.ASSESS_SCHEMA, llm_stub.REVIEW_SCHEMA]
+    assert agent.get_history()[-1]["content"].endswith("\none file")
+
+
+def test_the_review_prompt_is_the_answering_prompt_plus_the_draft(agent, model):
+    _stub_executor(agent, {"ls": "a.txt"})
+    model["queue"] = [_plan("ls")]
+    model["assess"] = [_answer("one file"), _confirmed()]
+    _turn(agent, "what is here?", budget=_reviewing())
+    review = model["assess_prompts"][1]
+    assert review.startswith(identity_block())
+    assert "CRITICAL RULES" not in review  # not the planner prompt
+    assert "round 1, step 1: command(ls) -> exit 0\n  a.txt" in review
+    assert review.index("END OF OBSERVATIONS") < review.index("User: what is here?")
+    assert review.index("User: what is here?") < review.index("DRAFT ANSWER:\none file\n")
+    assert review.endswith(f"END OF DRAFT ANSWER\n\n{llm_stub.REVIEW_INSTRUCTION}\nAssistant:")
+
+
+def test_a_corrected_review_replaces_the_draft(agent, model):
+    _stub_executor(agent)
+    model["queue"] = [_plan("ls")]
+    model["assess"] = [_answer("wrong"), _corrected("right")]
+    turn, _runner, _ = _turn(agent, budget=_reviewing())
+    assert turn.reply == "right"
+    assert agent.get_history()[-1]["content"].endswith("\nright")
+
+
+def test_a_review_that_asks_for_more_runs_another_round(agent, model):
+    _stub_executor(agent)
+    model["queue"] = [_plan("ls"), _plan("cat a")]
+    model["assess"] = [_answer("draft"), {"status": "more", "missing": "what a holds"}]
+    model["assess"] += [_answer("a holds out"), _confirmed()]
+    turn, _runner, _ = _turn(agent, budget=_reviewing())
+    assert turn.reply == "a holds out" and agent.ran == ["ls", "cat a"]
+    assert "what a holds" in model["prompts"][1]
+    # the second draft is reviewed again, with the missing note in view
+    assert "what a holds" in model["assess_prompts"][3]
+    assert model["assess_schemas"][3] == llm_stub.REVIEW_SCHEMA
+
+
+def test_a_review_that_asks_for_more_with_no_round_left_keeps_the_draft(agent, model):
+    _stub_executor(agent)
+    model["queue"] = [_plan("ls")]
+    model["assess"] = [_answer("the draft"), {"status": "more", "missing": "x"}]
+    turn, _runner, _ = _turn(agent, budget=_reviewing(rounds=1))
+    assert (turn.status, turn.reply) == ("reply", "the draft")
+    assert agent.ran == ["ls"] and len(model["prompts"]) == 1
+
+
+def test_the_final_answer_is_reviewed_and_more_cannot_start_a_round(agent, model):
+    _stub_executor(agent)
+    model["queue"] = [_plan("ls a"), _plan("ls b")]
+    model["assess"] = [_more("b"), _answer("final draft"), _corrected("final, corrected")]
+    turn, _runner, _ = _turn(agent, budget=_reviewing(rounds=2))
+    assert turn.reply == "final, corrected"
+    assert model["assess_schemas"][-2:] == [llm_stub.ANSWER_SCHEMA, llm_stub.REVIEW_SCHEMA]
+
+
+@pytest.mark.parametrize(
+    "raw", ["not json", '{"status": "corrected"}', '{"status": "maybe"}', "[]"]
+)
+def test_an_unusable_review_keeps_the_draft(agent, model, raw):
+    _stub_executor(agent)
+    model["queue"] = [_plan("ls")]
+    model["assess"] = [_answer("the draft"), raw]
+    turn, _runner, _ = _turn(agent, budget=_reviewing())
+    assert (turn.status, turn.reply) == ("reply", "the draft")
+
+
+def test_the_review_shows_its_progress_label(agent, model):
+    _stub_executor(agent)
+    model["queue"] = [_plan("ls")]
+    model["assess"] = [_answer("d"), _confirmed()]
+    labels = []
+
+    def think(label, call):
+        labels.append(label)
+        return call(None)
+
+    agent.run_turn("x", RoundRunner(agent, "full-auto"), think=think, budget=_reviewing())
+    assert labels == ["round 1", "checking the results", "reviewing the answer"]
+
+
+def test_prompts_stay_within_the_context_window_at_high_effort(agent, model):
+    from codebud import effort
+    from codebud.llm_stub import num_ctx
+
+    big = "x" * 100000
+    _stub_executor(agent, {f"cat {c}": big for c in "abcdefgh"})
+    for i in range(4):
+        agent.restore_history(
+            agent.get_history()
+            + [{"role": "user", "content": f"q{i}"}, {"role": "assistant", "content": "a" * 300}]
+        )
+    high = effort.budget("high")
+    model["queue"] = [_plan(f"cat {c}") for c in "abcdefgh"]
+    model["assess"] = [_more(c) for c in "abcdefg"] + [_answer("big files"), _confirmed()]
+    turn, _runner, _ = _turn(agent, budget=high)
+    assert turn.reply == "big files" and len(model["prompts"]) == high.rounds
+    for prompt in model["prompts"]:
+        assert estimate_tokens(prompt) <= num_ctx() - _OUTPUT_RESERVE_TOKENS
+    for prompt in model["assess_prompts"]:
+        assert estimate_tokens(prompt) <= num_ctx() - _OUTPUT_RESERVE_TOKENS

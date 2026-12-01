@@ -149,3 +149,17 @@ def test_every_listed_slash_command_has_a_handler_and_vice_versa():
     from codebud.cli.chat import SLASH_HANDLERS
 
     assert {name for name, _desc in chat_input.SLASH_COMMANDS} == set(SLASH_HANDLERS)
+
+
+def test_toolbar_shows_the_effort_level_next_to_the_mode():
+    text = chat_input.toolbar_text("edit", "m", 1, 8192, effort="high")
+    assert "mode: edit · effort: high" in text
+    assert "effort" not in chat_input.toolbar_text("edit", "m", 1, 8192)
+
+
+def test_the_live_toolbar_names_the_level(monkeypatch):
+    from codebud import effort
+
+    effort.set_level("medium", "test")
+    reader = chat_input.ChatInput(_Agent(), interactive=False)
+    assert "effort: medium" in reader._toolbar()

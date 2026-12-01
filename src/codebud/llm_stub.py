@@ -347,6 +347,70 @@ def call_llm_assess(
     history, the turn's observations, the request), whether the results
     answer the request. Returns the model's JSON text: ASSESS_SCHEMA, or
     ANSWER_SCHEMA when ``final`` (no more steps can run)."""
+    instruction = ANSWER_INSTRUCTION if final else ASSESS_INSTRUCTION
+    prompt = answer_prompt(user_message, observations, history, instruction)
+    return call_llm(prompt, on_chunk=on_chunk, schema=ANSWER_SCHEMA if final else ASSESS_SCHEMA)
+
+
+# The review pass (medium and high effort): one call after the turn has a
+# draft answer, with the same answer-shaped prompt plus the draft.
+REVIEW_SCHEMA: dict = {
+    "anyOf": [
+        {
+            "type": "object",
+            "properties": {"status": {"const": "confirmed"}},
+            "required": ["status"],
+        },
+        {
+            "type": "object",
+            "properties": {
+                "status": {"const": "corrected"},
+                "answer": {"type": "string", "minLength": 1},
+            },
+            "required": ["status", "answer"],
+        },
+        {
+            "type": "object",
+            "properties": {
+                "status": {"const": "more"},
+                "missing": {"type": "string", "minLength": 1},
+            },
+            "required": ["status", "missing"],
+        },
+    ]
+}
+
+REVIEW_INSTRUCTION = (
+    "Check the draft answer against the observations. "
+    "Confirm it, correct it, or say what is still missing."
+)
+
+
+def call_llm_review(
+    user_message: str,
+    observations: str,
+    draft: str,
+    history: list[dict[str, str]] | None = None,
+    *,
+    on_chunk: Callable[[str], None] | None = None,
+) -> str:
+    """Review a draft answer: the answering prompt (identity, history, the
+    turn's observations, the request) followed by the draft and a neutral
+    instruction. Returns the model's JSON text (REVIEW_SCHEMA)."""
+    prompt = answer_prompt(user_message, observations, history, REVIEW_INSTRUCTION, draft=draft)
+    return call_llm(prompt, on_chunk=on_chunk, schema=REVIEW_SCHEMA)
+
+
+def answer_prompt(
+    user_message: str,
+    observations: str,
+    history: list[dict[str, str]] | None,
+    instruction: str,
+    *,
+    draft: str = "",
+) -> str:
+    """The answer-shaped prompt: identity, history, observations, request,
+    then (for a review) the draft answer, and the instruction."""
     history_lines = ""
     if history:
         history_lines = "\n".join(f"{t['role'].capitalize()}: {t['content']}" for t in history[-6:])
@@ -360,12 +424,11 @@ def call_llm_assess(
             f"{observations}\n"
             "END OF OBSERVATIONS\n\n"
         )
-    instruction = ANSWER_INSTRUCTION if final else ASSESS_INSTRUCTION
-    prompt = (
+    draft_block = f"DRAFT ANSWER:\n{draft}\nEND OF DRAFT ANSWER\n\n" if draft else ""
+    return (
         f"{identity_block()}\n\n{history_lines}{block}User: {user_message}\n\n"
-        f"{instruction}\nAssistant:"
+        f"{draft_block}{instruction}\nAssistant:"
     )
-    return call_llm(prompt, on_chunk=on_chunk, schema=ANSWER_SCHEMA if final else ASSESS_SCHEMA)
 
 
 def summarize_conversation(

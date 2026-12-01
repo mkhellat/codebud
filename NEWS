@@ -30,7 +30,7 @@ a safety policy you can read and change.
 
   A request is played in rounds: the model plans, the steps run, and
   it sees what they printed (masked and bounded) or why a step or plan
-  was refused, then replies or plans more steps, up to three rounds;
+  was refused, then replies or plans more steps, up to three rounds (more at a higher effort);
   when they run out, or a plan repeats, it is asked to answer from what
   it has.  After each round that ran steps the model is asked, with a
   short answer-shaped prompt rather than the planning one, whether it can
@@ -48,6 +48,14 @@ a safety policy you can read and change.
 
   CODEBUD_TEMPERATURE and CODEBUD_SEED (or temperature and seed in
   config.toml) make model runs repeatable; chat_eval.py uses them.
+
+  An effort level (low, the default; medium; high) sets how much work a
+  request may take: 3, 5 or 8 rounds, 30%, 40% or 50% of the context
+  window for step output, and, at medium and high, a review pass in
+  which the model checks its answer against what the steps printed and
+  confirms, corrects or asks for another round.  Set it with --effort on
+  chat, run and plan, /effort in a chat, CODEBUD_EFFORT or effort in
+  config.toml; the chat shows and saves it.
 
 ** Privacy
 
