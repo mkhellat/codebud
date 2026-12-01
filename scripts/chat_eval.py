@@ -167,19 +167,11 @@ def make_fixture(root: Path, files: dict) -> None:
 
 
 def _final_text(agent, turn_result: dict) -> str:
-    """What the user reads as the answer to this turn: a direct reply, the
-    answer codebud gives after running steps (when this codebud has
-    AgentCore.answer_after_steps; before it, a turn with steps has no
-    answer, ""), or the refusal or error."""
+    """What the user reads as the answer to this turn: the turn's final
+    reply (after however many rounds it took), or its error."""
     status = turn_result["plan"].get("status")
     if status == "chat_reply":
         return str(turn_result["plan"].get("reply", ""))
-    if status == "ok":
-        outcome = turn_result.get("outcome")
-        answer = getattr(agent, "answer_after_steps", None)
-        if answer is None or outcome is None or not (outcome.ran or outcome.failed):
-            return ""
-        return answer(turn_result["request"], outcome.records)
     return str(turn_result["plan"].get("error", ""))
 
 
@@ -193,20 +185,28 @@ def _step_record(step: dict) -> dict:
 
 
 def play_turn(agent, request: str) -> dict:
-    """Send one request, run its plan in full-auto; return the raw result."""
-    from codebud.cli.steps import run_steps
+    """Play one request as chat does -- the turn loop (AgentCore.run_turn)
+    in full-auto, every round -- and return the raw result: the turn's
+    status and reply or error, and every step that ran in any round."""
+    from codebud.cli.steps import RoundRunner
 
-    plan = agent.handle_user_message(request)
-    steps, outcome = [], None
-    if plan.get("status") == "ok":
-        steps = [_step_record(s) for s in plan.get("plan", [])]
-        sink = io.StringIO()
-        with contextlib.redirect_stdout(sink), contextlib.redirect_stderr(sink):
-            outcome = run_steps(agent, plan.get("plan", []), "full-auto")
-        for rec, out in zip(steps, outcome.outputs, strict=False):
-            rec["returncode"] = out.get("returncode")
-            rec["stdout"] = "\n".join(str(out.get("stdout", "")).splitlines()[:3])
-    return {"plan": plan, "steps": steps, "outcome": outcome, "request": request}
+    sink = io.StringIO()
+    with contextlib.redirect_stdout(sink), contextlib.redirect_stderr(sink):
+        turn = agent.run_turn(request, RoundRunner(agent, "full-auto"))
+    steps = []
+    for record in turn.records():
+        rec = _step_record(record["step"])
+        out = record.get("result") or {}
+        rec["returncode"] = out.get("returncode")
+        rec["stdout"] = "\n".join(str(out.get("stdout", "")).splitlines()[:3])
+        steps.append(rec)
+    answered = turn.status in ("reply", "fallback")
+    plan = {
+        "status": "chat_reply" if answered else turn.status,
+        "reply": turn.reply if answered else "",
+        "error": "" if answered else (turn.error or ""),
+    }
+    return {"plan": plan, "steps": steps, "request": request, "rounds": len(turn.rounds)}
 
 
 def _failed_record(model: str, number: int, turn: dict, status: str, seconds: int) -> dict:
