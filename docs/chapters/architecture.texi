@@ -97,8 +97,12 @@ from its arguments), not the model's description of it.
 
 @item
 @strong{LLMPlanner} calls @code{call_llm(prompt, on_chunk=...)} via the
-LLM stub.  Tokens stream back from Ollama; each fragment is forwarded to
-@code{on_chunk}, which updates the progress display.
+LLM stub.  Ollama is sent a JSON schema with the request (@code{format},
+the @code{schema} argument of @code{call_llm()}) and enforces it while
+generating, so the output is valid JSON of the expected shape: a reply, a
+plan or a plan error (@code{round_schema()}).  The OpenAI backend does not
+take the schema.  Tokens stream back from Ollama; each fragment is
+forwarded to @code{on_chunk}, which updates the progress display.
 
 @item
 @strong{LLMPlanner} strips any Markdown code fences from the raw output

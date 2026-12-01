@@ -46,7 +46,7 @@ def answers(monkeypatch):
     """Queue model answers; record the prompts sent."""
     state = {"queue": [], "prompts": []}
 
-    def fake_call(prompt, on_chunk=None):
+    def fake_call(prompt, on_chunk=None, schema=None):
         state["prompts"].append(prompt)
         return json.dumps(state["queue"].pop(0))
 

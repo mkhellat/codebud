@@ -65,6 +65,59 @@ def _plain(text: object) -> str:
     )
 
 
+_REPLY_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "status": {"const": "reply"},
+        "reply": {"type": "string", "minLength": 1},
+    },
+    "required": ["status", "reply"],
+}
+
+
+def round_schema(tool_names: list[str] | None = None) -> dict[str, Any]:
+    """JSON schema of one round's output: a reply, a plan or a plan error.
+
+    It states what LLMPlanner._attempt and _validate_plan_structure accept
+    (an empty reply is refused, steps need id, tool and args, args is an
+    object); ``tool_names`` limits the tool to the registered ones.
+    """
+    tool: dict[str, Any] = {"type": "string"}
+    if tool_names:
+        tool["enum"] = list(tool_names)
+    step = {
+        "type": "object",
+        "properties": {
+            "id": {"type": "string"},
+            "description": {"type": "string"},
+            "tool": tool,
+            "args": {"type": "object"},
+        },
+        "required": ["id", "description", "tool", "args"],
+    }
+    return {
+        "anyOf": [
+            _REPLY_SCHEMA,
+            {
+                "type": "object",
+                "properties": {
+                    "status": {"const": "ok"},
+                    "plan": {"type": "array", "minItems": 1, "items": step},
+                },
+                "required": ["status", "plan"],
+            },
+            {
+                "type": "object",
+                "properties": {
+                    "status": {"const": "plan_error"},
+                    "error": {"type": "string"},
+                },
+                "required": ["status", "error"],
+            },
+        ]
+    }
+
+
 class LLMPlanner:
     """
     LLM-driven planner that produces a linear plan in JSON format.
@@ -106,7 +159,8 @@ class LLMPlanner:
         """
 
         prompt = self._build_prompt(user_message, history=history, context_hits=context_hits)
-        result = self._attempt(prompt, on_chunk=on_chunk)
+        schema = round_schema(self.tool_registry.names())
+        result = self._attempt(prompt, on_chunk=on_chunk, schema=schema)
         if result is not None and result.get("status") == "plan_invalid":
             # Steps miss required arguments, only echo, or need a shell: ask
             # once more, saying what was wrong. The note is appended, so the
@@ -115,6 +169,7 @@ class LLMPlanner:
                 prompt + self._invalid_plan_note(result.pop("problems")),
                 on_chunk=on_chunk,
                 corrective=False,
+                schema=schema,
             )
             if retry is not None:
                 retry.pop("problems", None)
@@ -126,7 +181,7 @@ class LLMPlanner:
         # First attempt failed to produce valid JSON — retry once with a
         # minimal no-preamble prompt to overcome fence-wrapping or prose.
         retry_prompt = self._build_retry_prompt(user_message)
-        result = self._attempt(retry_prompt, on_chunk=on_chunk, corrective=False)
+        result = self._attempt(retry_prompt, on_chunk=on_chunk, corrective=False, schema=schema)
         if result is not None:
             result.pop("problems", None)
             return result
@@ -138,12 +193,14 @@ class LLMPlanner:
         prompt: str,
         on_chunk: Callable[[str], None] | None = None,
         corrective: bool = True,
+        schema: dict[str, Any] | None = None,
     ) -> dict[str, Any] | None:
         """Call the LLM once and return a valid plan or reply dict, or None
         on failure.  ``corrective`` False means no further retry follows, so
-        a plan refused only for shell syntax is refused outright."""
+        a plan refused only for shell syntax is refused outright.  ``schema``
+        is sent to the backend (see call_llm)."""
         try:
-            llm_output = call_llm(prompt, on_chunk=on_chunk)
+            llm_output = call_llm(prompt, on_chunk=on_chunk, schema=schema)
         except LLMUnavailable as exc:
             return {"status": "llm_unavailable", "error": str(exc)}
         if not llm_output:
