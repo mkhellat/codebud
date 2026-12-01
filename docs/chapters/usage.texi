@@ -170,17 +170,65 @@ Print a numbered plan summary.
 @item
 Execute each step in sequence, printing its full standard output
 (never truncated --- @pxref{Reading Step Results}).
+@item
+Show the model what the steps printed, so it can reply or plan more
+steps (@pxref{How a Turn Works}).
 @end enumerate
 
-If any step fails, Codebud stops, prints the error, and suggests a fix.
+If a step fails, the rest of that plan does not run; the model sees the
+failure and can try another way.
 
-After the steps, Codebud reads what they printed and answers your request
-in a few sentences on standard output (so it can be piped), saying so if
-a step failed or did not run.  The step output stays on standard error as
-before.  @command{plan} without @option{--execute} runs nothing and
-gives no answer; with it, it answers like @command{run}.  The model sees
-the step output, bounded and with secrets masked (@pxref{Where Data Can
-Go}).
+The model's reply goes to standard output (so it can be piped); the plans
+and the step output stay on standard error.  @command{plan} without
+@option{--execute} shows the first plan only and runs nothing; with it, it
+plays the request like @command{run}.  @command{run} exits with status 1
+if a step failed or was left unrun for want of a confirmation.
+
+@anchor{How a Turn Works}
+@subheading How a Turn Works
+@cindex turn loop
+@cindex rounds
+@cindex observations
+
+A request (a @dfn{turn}) is played in a few @dfn{rounds}.  In each round
+the model sees the same prompt --- its instructions, the conversation so
+far, the project context, and the results of the steps run so far for this
+request (the @dfn{observations}) --- and answers with either a reply,
+which ends the turn, or a plan.  The plan's steps run (each through the
+safety engine as always), and what they printed, or why a step or the whole
+plan was refused, becomes an observation for the next round.  So a model
+that read the wrong file, used a pipe, or forgot an argument sees what
+happened and can look again.  The output shown to the model is bounded
+and secrets in it are masked (@pxref{Where Data Can Go}).
+
+A later round's plan is printed as @samp{Round @var{n} (@var{k} steps)},
+and the spinner names the round the model is working on.
+
+After each round whose steps ran, the model is asked a second, shorter
+question, with the request and the results only and not the planning
+instructions: can you answer now, or what is still missing?  An answer
+ends the turn; a ``missing'' note is added to what the next round sees
+(@samp{after round 1, still missing: @dots{}}), so the next plan goes for
+exactly that.  The spinner reads ``checking the results'' meanwhile.
+
+A turn has at most three rounds that run steps.  When they are used up,
+or when the model plans exactly what it already ran (no progress), the
+model is asked once more, in the same shorter form, to answer from what it
+has and to say what it could not find out; it cannot plan then.
+
+Approval follows the mode (@pxref{Agent Modes}): in @code{ask} mode you
+approve the turn's first plan as before, step by step; later rounds of the
+same turn run read-only steps (@code{file_read} and commands on the
+harmless list) without asking, and still ask before anything else ---
+writes, powerful commands, web searches.  @code{auto} and @code{full-auto}
+apply their rules in every round, and @code{plan} mode shows the first
+plan only.  Answering @kbd{q} at a step stops the turn; if something ran,
+the model still replies from it.
+
+The conversation history keeps one entry per turn: a line per round with
+each step's command or file and its outcome, for example
+@samp{round 1: command(ls -la) -> exit 0}, then the reply.  The steps'
+output is not kept.
 
 Powerful commands --- code runners such as @code{python} and @code{pytest},
 file-changing commands such as @code{cp} (@pxref{Powerful Commands}) ---
@@ -315,19 +363,17 @@ Execute this step and all remaining steps automatically.
 Abort the current plan and return to the prompt.
 @end table
 
-Once the steps have run, Codebud reads their results and answers your
-request (@samp{Codebud: @dots{}}), so you can ask it to summarise a
-listing or count its entries.  The conversation history keeps one line per
-turn with each step's command or file and its outcome, for example
-@samp{ran: command(ls -la) -> exit 0}, and the answer; the steps' output
-itself is used for that answer only and is not kept.
+Once the steps have run, the model sees their results and replies
+(@samp{Codebud: @dots{}}), or plans more steps first; those later rounds
+run read-only steps without asking (@pxref{How a Turn Works}).  So you can
+ask it to summarise a listing, count its entries, or find something it
+first has to look for.
 
 When a request needs no step --- a greeting, a general or how-to question,
 or a question about what was said or done earlier --- Codebud answers it
-directly instead of planning.  A plan made only of @command{echo} or
-@command{printf} steps, or refused only because a step needs a shell
-(steps run without one), goes back to the model once with
-the reason before Codebud gives up on it.
+directly instead of planning.  A plan the safety policy refuses (for
+example because a step needs a shell; steps run without one) is not run:
+the model sees the reason in the next round and can plan again.
 
 Other modes change these prompts: @code{auto} runs the steps after the
 plan is approved and asks only before powerful commands and web searches,
@@ -1208,9 +1254,21 @@ first.  Control characters in anything shown are printed as escapes
 tools described in @ref{Tools Reference}.
 
 If the model cannot produce a valid plan, Codebud answers with a plain
-conversational reply instead (@pxref{No Plan or an Empty Reply}).  Errors
-that do reach you are printed with an explanation and a fix when Codebud
-recognises them, for example a plan refused because of the agent mode:
+conversational reply instead (@pxref{No Plan or an Empty Reply}).  A plan
+that is refused --- by the agent mode, the safety policy, or because a step
+misses an argument --- is not run; Codebud says so and the model sees the
+reason in its next round (@pxref{How a Turn Works}):
+
+@example
+Round 1: The plan uses tools not allowed in edit mode: command. (the model
+sees this in the next round)
+@end example
+
+@noindent
+Errors that end a request (the model unreachable, or a first answer that
+is no usable plan) are printed with an explanation and a fix when Codebud
+recognises them, as is a refused plan from @command{codebud plan}, which
+shows the first round only:
 
 @example
 Plan error: The plan uses tools not allowed in edit mode: command.

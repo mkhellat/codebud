@@ -7,7 +7,8 @@ may answer with a reply, a plan or a plan error. The HTTP layer is
 stubbed.
 
 Covered: the payload carries the schema, and no ``format`` without one;
-the JSON retry keeps the schema; the schema and the planner's validation
+the JSON retry keeps the schema; the assessment call sends ASSESS_SCHEMA
+(answer or more) and, when final, ANSWER_SCHEMA (only an answer); the schema and the planner's validation
 agree on a sample of objects; the OpenAI backend ignores the schema.
 """
 
@@ -130,6 +131,26 @@ def test_schema_and_validator_agree(obj):
     else:
         valid_by_planner = status == "plan_error" and isinstance(obj.get("error"), str)
     assert valid_by_schema == valid_by_planner
+
+
+def test_assessment_sends_the_answer_or_more_schema(http):
+    sent, answers = http
+    answers.append('{"status":"more","missing":"the tests"}')
+    llm_stub.call_llm_assess("q", "[step_0] x")
+    assert sent[0]["format"] == llm_stub.ASSESS_SCHEMA
+    assert _check({"status": "answer", "answer": "a"}, llm_stub.ASSESS_SCHEMA)
+    assert _check({"status": "more", "missing": "m"}, llm_stub.ASSESS_SCHEMA)
+    assert not _check({"status": "more", "missing": ""}, llm_stub.ASSESS_SCHEMA)
+    assert not _check(_good_plan(), llm_stub.ASSESS_SCHEMA)
+
+
+def test_final_assessment_sends_the_answer_only_schema(http):
+    sent, answers = http
+    answers.append('{"status":"answer","answer":"done"}')
+    out = llm_stub.call_llm_assess("q", "[step_0] x", final=True)
+    assert sent[0]["format"] == llm_stub.ANSWER_SCHEMA
+    assert json.loads(out) == {"status": "answer", "answer": "done"}
+    assert not _check({"status": "more", "missing": "m"}, llm_stub.ANSWER_SCHEMA)
 
 
 def test_openai_ignores_the_schema(monkeypatch):

@@ -1,9 +1,10 @@
 """
 tests/test_reply_or_plan.py
 
-The planner may answer directly ("reply") when a request needs no step;
-a plan made only of echo/printf steps, or refused only for shell syntax,
-goes back to the model once with the reason.
+The planner may answer directly ("reply") when a request needs no step.
+A plan is not second-guessed (an echo step is a step), and a refused one
+is reported once, with its plan: the turn loop shows the refusal to the
+model in the next round (tests/test_agent_loop.py).
 """
 
 import json
@@ -79,62 +80,25 @@ def test_empty_reply_twice_is_a_plan_error(planner, answers):
     assert planner.generate_plan("hi")["status"] == "plan_error"
 
 
-# -- echo-only plans ----------------------------------------------------------
+# -- plans are not second-guessed ---------------------------------------------
 
 
-def test_echo_only_plan_is_retried_with_the_note(planner, answers):
-    answers["queue"] = [_plan("echo 'it is 4'"), _reply("2+2 is 4.")]
-    result = planner.generate_plan("what is 2+2?")
-    assert result == {"status": "reply", "reply": "2+2 is 4."}
-    assert len(answers["prompts"]) == 2
-    assert "YOUR PREVIOUS PLAN WAS INVALID" not in answers["prompts"][0]
-    assert "echo or printf" in answers["prompts"][1]
-    assert "reply" in answers["prompts"][1].split("INVALID")[-1]
-
-
-def test_echo_through_a_wrapper_and_printf_count(planner, answers):
-    answers["queue"] = [_plan("sudo echo hi", "printf 'x'"), _reply("ok")]
-    assert planner.generate_plan("x")["status"] == "reply"
-
-
-def test_echo_only_twice_is_plan_invalid(planner, answers):
-    answers["queue"] = [_plan("echo a"), _plan("echo b")]
-    result = planner.generate_plan("x")
-    assert result["status"] == "plan_invalid"
-    assert "problems" not in result
-    assert len(answers["prompts"]) == 2
-
-
-def test_echo_mixed_with_other_steps_stays_a_plan(planner, answers):
-    answers["queue"] = [_plan("echo start", "ls")]
-    result = planner.generate_plan("x")
-    assert result["status"] == "ok"
+def test_an_echo_only_plan_is_a_plan(planner, answers):
+    """No rule about what the model may plan: an echo step is a step."""
+    answers["queue"] = [_plan("echo 'it is 4'")]
+    assert planner.generate_plan("what is 2+2?")["status"] == "ok"
     assert len(answers["prompts"]) == 1
 
 
-# -- shell syntax -------------------------------------------------------------
-
-
-def test_pipe_plan_is_retried_with_the_shell_note(planner, answers):
+def test_a_pipe_plan_is_refused_once_with_its_plan(planner, answers):
+    """The refusal (whatever its reason) goes to the turn loop, which shows
+    it to the model in the next round; the planner does not retry it."""
     answers["queue"] = [_plan("ls | wc -l"), _plan("ls")]
-    result = planner.generate_plan("count")
-    assert result["status"] == "ok"
-    assert len(answers["prompts"]) == 2
-    note = answers["prompts"][1].split("YOUR PREVIOUS PLAN WAS INVALID")[-1]
-    assert "step 1:" in note and "`|`" in note and "without a shell, or reply" in note
-
-
-def test_pipe_twice_is_refused_with_the_shell_reason(planner, answers):
-    answers["queue"] = [_plan("ls | wc -l"), _plan("ls | wc")]
     result = planner.generate_plan("count")
     assert result["status"] == "plan_refused"
     assert "`|`" in result["error"]
-    assert len(answers["prompts"]) == 2
-
-
-def test_pipe_then_reply_is_a_reply(planner, answers):
-    answers["queue"] = [_plan("ls | wc -l"), _reply("Use ls -1.")]
-    assert planner.generate_plan("count") == {"status": "reply", "reply": "Use ls -1."}
+    assert result["plan"] == _plan("ls | wc -l")["plan"]
+    assert len(answers["prompts"]) == 1
 
 
 def test_allow_list_refusal_is_not_retried(planner, answers):
@@ -143,23 +107,6 @@ def test_allow_list_refusal_is_not_retried(planner, answers):
     assert result["status"] == "plan_refused"
     assert "allow-list" in result["error"]
     assert len(answers["prompts"]) == 1
-
-
-def test_at_most_one_corrective_retry(planner, answers):
-    # echo-only, then a pipe: the second answer is refused, not retried again
-    answers["queue"] = [_plan("echo a"), _plan("ls | wc"), _plan("ls")]
-    assert planner.generate_plan("x")["status"] == "plan_refused"
-    assert len(answers["prompts"]) == 2
-
-
-def test_missing_argument_then_pipe_is_refused_after_one_retry(planner, answers):
-    bad = {
-        "status": "ok",
-        "plan": [{"id": "step_0", "description": "d", "tool": "file_read", "args": {}}],
-    }
-    answers["queue"] = [bad, _plan("ls | wc"), _plan("ls")]
-    assert planner.generate_plan("x")["status"] == "plan_refused"
-    assert len(answers["prompts"]) == 2
 
 
 def test_json_retry_then_pipe_is_refused_without_a_third_call(planner, monkeypatch):
@@ -175,15 +122,45 @@ def test_json_retry_then_pipe_is_refused_without_a_third_call(planner, monkeypat
     assert len(calls) == 2
 
 
+def test_no_json_retry_once_there_are_observations(planner, monkeypatch):
+    """The minimal retry prompt has no room for observations: a later
+    round's unusable output is reported, and the loop shows it to the
+    model."""
+    calls = []
+
+    def fake_call(prompt, on_chunk=None, schema=None):
+        calls.append(prompt)
+        return "prose, not JSON"
+
+    monkeypatch.setattr(planner_mod, "call_llm", fake_call)
+    result = planner.generate_plan("x", observations="round 1, step 1: command(ls) -> exit 0")
+    assert result == {"status": "plan_error", "error": "LLM returned invalid JSON"}
+    assert len(calls) == 1
+
+
 # -- the prompt ---------------------------------------------------------------
 
 
-def test_prompt_has_identity_reply_form_and_no_echo_rule(planner):
+def test_prompt_has_identity_reply_form_and_no_answer_rules(planner, monkeypatch):
+    monkeypatch.setenv("OLLAMA_MODEL", "qwen2.5-coder:3b")
     prompt = planner._build_prompt("hi")
-    assert prompt.startswith("You are Codebud, a local coding agent")
+    first = prompt.splitlines()[0]
+    assert first.startswith("You are Codebud, a local coding agent")
+    assert "running qwen2.5-coder:3b via Ollama" in first
     assert '{"status": "reply", "reply": "<the answer>"}' in prompt
-    assert "Never use echo or printf steps to answer or explain: reply instead." in prompt
+    rules = prompt.split("AVAILABLE TOOLS")[0]
+    assert "echo" not in rules and "10." not in rules  # no rule against echo steps
     assert '{"status": "reply", "reply": "' in prompt  # the few-shot reply
+
+
+def test_prompt_names_the_openai_model_and_omits_an_unknown_one(planner, monkeypatch):
+    monkeypatch.setenv("CODEBUD_BACKEND", "openai")
+    monkeypatch.setenv("OPENAI_MODEL", "gpt-4o-mini")
+    assert "running gpt-4o-mini via OpenAI." in planner._build_prompt("hi").splitlines()[0]
+    monkeypatch.delenv("CODEBUD_BACKEND")
+    monkeypatch.delenv("OLLAMA_MODEL", raising=False)
+    first = planner._build_prompt("hi").splitlines()[0]
+    assert "running" not in first and "via" not in first
 
 
 def test_prompt_has_no_codebud_source_paths(planner):

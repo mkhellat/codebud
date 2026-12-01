@@ -28,20 +28,23 @@ a safety policy you can read and change.
   A failed step shows what it printed and why it failed (its standard
   error in full), and a refused step shows the reason.
 
-  After running steps, codebud reads their output and answers the
-  request in a few sentences (secrets in the output are masked, and the
-  output is bounded).  The conversation history records each step's
-  outcome, so later requests can refer to what happened, and replies
-  speak as codebud instead of the underlying model.
+  A request is played in rounds: the model plans, the steps run, and
+  it sees what they printed (masked and bounded) or why a step or plan
+  was refused, then replies or plans more steps, up to three rounds;
+  when they run out, or a plan repeats, it is asked to answer from what
+  it has.  After each round that ran steps the model is asked, with a
+  short answer-shaped prompt rather than the planning one, whether it can
+  answer now or what is still missing; what is missing is shown to the
+  next round.  With Ollama the model's output is constrained to the
+  expected JSON.  In ask mode you approve the first plan; later rounds run
+  read-only steps without asking and ask for anything else.  The
+  conversation history records each round's steps and outcomes, never
+  their output, so later requests can refer to what happened.
 
   Codebud answers questions, greetings and how-to requests directly
-  instead of forcing them into steps.  A plan refused only because a
-  step needs a shell, or made only of echo steps, goes back to the
-  model once with the reason.
-
-  With Ollama the model's output is constrained, while it is generated,
-  to the JSON codebud expects (a reply, a plan or a plan error), so a
-  small model cannot return prose where a plan is needed.
+  instead of forcing them into steps.  Its prompts state facts only:
+  codebud, the model and backend it runs, the project, and that steps
+  run without a shell.
 
   CODEBUD_TEMPERATURE and CODEBUD_SEED (or temperature and seed in
   config.toml) make model runs repeatable; chat_eval.py uses them.

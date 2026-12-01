@@ -33,8 +33,9 @@ request that should have produced a plan points to the causes below.  Run
 @command{codebud doctor} first: it checks most of them.
 
 When no model can be reached at all, Codebud says so directly instead (see
-the first two causes), and a plan refused by the agent mode or the safety
-policy is reported directly too (@pxref{Safety Rejection}).
+the first two causes).  A plan refused by the agent mode or the safety
+policy is not run: Codebud prints the reason and the model sees it in its
+next round (@pxref{Safety Rejection}).
 
 @table @strong
 @item Cause: no model set
@@ -205,7 +206,19 @@ requests.  Simplify the request or switch to a larger model.
 @cindex plan step rejected
 
 A plan whose step breaks the safety policy is rejected as a whole, and
-Codebud says which step and why:
+Codebud says which step and why.  In @command{run} and @command{chat} the
+plan does not run, and the model sees the reason in its next round, so it
+can plan differently or reply (@pxref{How a Turn Works}):
+
+@example
+Round 1: The safety policy refused step 1 (du -sh src): du is not on the
+allow-list (harmless_commands.json / powerful_commands.json). (the model
+sees this in the next round)
+@end example
+
+@noindent
+@command{codebud plan} shows the first round only, so there it is an
+error:
 
 @example
 Plan error: The safety policy refused step 1 (du -sh src): du is not on the
@@ -218,7 +231,7 @@ begin with an entry in @file{harmless_commands.json} or
 argument that is always refused, such as @code{find -exec} or
 @code{python -c} (@pxref{The Safety Engine}), or when the command is empty
 or cannot be parsed.  A step the agent mode forbids is reported the same
-way.  @command{run} and @command{plan} exit with status 1.
+way.  @command{plan} exits with status 1.
 
 A step that uses shell syntax (a pipe, a redirection, @code{&&}, @code{;})
 is refused too, because steps run without a shell; no allow-list entry

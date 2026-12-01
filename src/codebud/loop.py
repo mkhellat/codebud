@@ -1,0 +1,446 @@
+"""
+codebud/loop.py
+
+The turn loop. A user request no longer gets one plan and one answer: it
+becomes a bounded sequence of rounds. In every round the model gets the
+same prompt shape -- the planner prompt (whose static part Ollama keeps
+cached) with this turn's observations so far -- and answers with exactly
+one of:
+
+  {"status": "reply", "reply": ...}       the turn ends with this reply
+  {"status": "ok", "plan": [steps]}       the steps run (approved as the
+                                          mode says); their results become
+                                          observations for the next round
+
+A plan the safety policy or the mode refuses, or one that is invalid, is
+not run: why it was refused becomes an observation too, so the model can
+correct itself in the next round -- whatever the reason was.
+
+After each round whose steps ran, an ASSESS call with an answer-shaped
+prompt (identity, history, observations, request; not the planner prompt)
+decides: {"status": "answer", "answer"} ends the turn with that text, or
+{"status": "more", "missing"} lets the next planner round run, with the
+model's own "still missing" words added to the observations.
+
+The turn stops on a reply or an answer; when the rounds budget is spent;
+or when a round's plan is identical to an earlier one of the same turn (no
+progress). In the last two cases one final answer call (same answer-shaped
+prompt, answer-only schema) answers from the observations it has.
+
+The loop only decides; it neither prints nor asks. The caller passes
+``execute`` (approve and run one round's steps: codebud.cli.steps
+RoundRunner) and, optionally, ``think`` (wrap a model call, e.g. in a
+progress indicator) and ``notice`` (tell the user about a round that did
+not run).
+
+The history gets one compact entry per turn: a line per round built from
+each step's tool and target and its status -- never the model's
+free-text description (security review M1) and never step output --
+followed by the reply.
+"""
+
+import json
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Any
+
+from . import redact
+from .llm_stub import num_ctx
+
+_SUMMARY_LIMIT = 80
+
+# Planner statuses for a plan that was not run, and how the history
+# names them.
+_NOT_RUN = {"plan_refused": "refused", "plan_invalid": "invalid", "plan_error": "error"}
+
+# Said to the user (and recorded) when the final call still did not reply.
+FALLBACK_REPLY = (
+    "No answer: the rounds for this request ran out before the model replied. "
+    "The steps that ran and their output are shown above."
+)
+
+
+def step_summary(step: dict[str, Any]) -> str:
+    """``tool(target)`` for a plan step, from its arguments: the path of a
+    file tool, a patch's target file, a command line, a search query."""
+    from .tools.patcher import patch_target
+
+    args = step.get("args") if isinstance(step.get("args"), dict) else {}
+    tool = str(step.get("tool", "?"))
+    if tool in ("file_read", "file_write"):
+        target = args.get("path", "")
+    elif tool == "patch":
+        target = patch_target(str(args.get("patch") or "")) or ""
+    elif tool == "command":
+        target = args.get("cmd", "")
+    elif tool == "web_search":
+        target = args.get("query", "")
+    else:
+        target = ""
+    target = " ".join(str(target).split())  # one line
+    if len(target) > _SUMMARY_LIMIT:
+        target = target[: _SUMMARY_LIMIT - 3] + "..."
+    return f"{tool}({target})"
+
+
+# ---------------------------------------------------------------------------
+# Budgets
+# ---------------------------------------------------------------------------
+
+# Conservative characters per token, as the planner's estimate uses.
+_CHARS_PER_TOKEN = 3
+
+# One output longer than its cap keeps its head and tail in this ratio.
+_HEAD = 2000
+_TAIL = 800
+_PER_STEP = _HEAD + _TAIL
+_ERROR_LIMIT = 300
+
+
+@dataclass(frozen=True)
+class LoopBudget:
+    """How much one turn may use: model rounds that may run steps, and the
+    share of the context window (num_ctx) the observations may take.
+
+    The default fits a 3B model at num_ctx 8192: the planner prompt's
+    static part is ~1,500 tokens, retrieved project context at most 25%,
+    the observations 30% (~7,300 characters), and 1,024 tokens stay free
+    for the answer, leaving room for the conversation history. Effort
+    levels (a later change) are other values of this object.
+    """
+
+    rounds: int = 3
+    output_share: float = 0.30
+
+    def output_chars(self) -> int:
+        """Characters of step output the observations may hold."""
+        return int(num_ctx() * self.output_share * _CHARS_PER_TOKEN)
+
+    def per_step_chars(self) -> int:
+        """Most characters one step's output may keep: a larger budget
+        lets one big output keep more, not only more outputs."""
+        return max(_PER_STEP, self.output_chars() // 3)
+
+
+# ---------------------------------------------------------------------------
+# What a turn is made of
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class Round:
+    """One round of a turn: the plan the model gave and what came of it.
+
+    ``records`` (when the steps were offered to run) has one entry per
+    step, in order: {"step", "status": ok | failed | skipped | refused |
+    unconfirmed | "not run", "result": stdout/stderr/returncode when it
+    ran, "error": text when refused or crashed}. ``refusal`` (when the plan
+    was not run at all) is the planner's status -- plan_refused,
+    plan_invalid, plan_error -- and ``error`` says why.
+    """
+
+    number: int
+    steps: list[dict[str, Any]] = field(default_factory=list)
+    records: list[dict[str, Any]] = field(default_factory=list)
+    refusal: str = ""
+    error: str = ""
+
+
+@dataclass
+class RoundResult:
+    """What ``execute`` reports for one round.
+
+    ``stop``: the user ended the turn (quit). ``revision``: not None when
+    the user asked, at the first plan, for a new one; the text is their
+    note ("" for none). The round is then planned again.
+    """
+
+    records: list[dict[str, Any]] = field(default_factory=list)
+    stop: bool = False
+    revision: str | None = None
+
+
+@dataclass
+class TurnResult:
+    """How a turn ended.
+
+    status: "reply" (the model replied), "fallback" (it did not reply in
+    the final call; ``reply`` is FALLBACK_REPLY), "stopped" (the user
+    ended the turn before anything ran), or an error: "plan_error",
+    "llm_unavailable" (``error`` says why).
+    """
+
+    status: str = "reply"
+    reply: str = ""
+    error: str = ""
+    rounds: list[Round] = field(default_factory=list)
+
+    def records(self) -> list[dict[str, Any]]:
+        """Every step record of the turn, round after round."""
+        return [record for r in self.rounds for record in r.records]
+
+
+# ---------------------------------------------------------------------------
+# Observations: what the model sees of the steps run so far
+# ---------------------------------------------------------------------------
+
+
+def _cut(text: str, cap: int) -> str:
+    """``text`` limited to about ``cap`` characters: head and tail kept
+    (2/3 and 1/3 of the cap) with a marker for what was cut."""
+    if len(text) <= cap:
+        return text
+    head = cap * _HEAD // _PER_STEP
+    tail = cap - head
+    cut = len(text) - head - tail
+    return f"{text[:head]}\n[... {cut} characters cut ...]\n{text[len(text) - tail :]}"
+
+
+def _fair_caps(sizes: list[int], total: int, per_step: int = _PER_STEP) -> list[int]:
+    """A character cap per output: none above ``per_step``, and the caps sum
+    to at most ``total``. Small outputs keep all they have; what they leave
+    unused is shared equally among the larger ones, so the cut falls on the
+    largest outputs first."""
+    caps = [0] * len(sizes)
+    left = total
+    pending = sorted(range(len(sizes)), key=lambda i: sizes[i])
+    while pending:
+        share = min(per_step, left // len(pending))
+        i = pending.pop(0)
+        caps[i] = min(sizes[i], share)
+        left -= caps[i]
+    return caps
+
+
+def _one_line(text: object, limit: int = _ERROR_LIMIT) -> str:
+    return " ".join(str(text or "").split())[:limit]
+
+
+def step_status(record: dict[str, Any]) -> str:
+    """The ``-> ...`` part of a step line, for the model."""
+    status = record.get("status")
+    result = record.get("result") or {}
+    if status in ("ok", "failed") and "returncode" in result:
+        return f"exit {result['returncode']}"
+    if status == "ok":
+        return "ok"
+    error = _one_line(record.get("error"))
+    if status == "refused":
+        return f"refused: {error}"
+    if status == "failed":
+        return f"failed: {error}"
+    if status == "skipped":
+        return "not run (skipped by the user)"
+    if status == "unconfirmed":
+        return "not run (no one to confirm it)"
+    return "not run"
+
+
+def _output(record: dict[str, Any]) -> str:
+    result = record.get("result") or {}
+    text = str(result.get("stdout") or "").strip("\n")
+    if result.get("stderr"):
+        text += "\n[stderr]\n" + str(result["stderr"]).strip("\n")
+    return text.strip("\n")
+
+
+def format_observations(rounds: list[Round], budget: LoopBudget | None = None) -> str:
+    """The rounds so far as text for the model: per step a ``round K, step
+    N: tool(target) -> status`` line and its output (stdout, stderr)
+    indented; per plan that was not run a ``round K: plan not run: why``
+    line. Secrets are masked (the backend may be remote).
+
+    Bounded by ``budget``: the outputs of all rounds together keep at most
+    its output_chars, one output at most its per_step_chars (head and tail
+    kept); the largest outputs are cut first (_fair_caps). "" when there
+    is nothing to show.
+    """
+    budget = budget or LoopBudget()
+    mask = redact.redact if redact.enabled() else (lambda text: text)
+    entries = [(r, rec) for r in rounds for rec in r.records]
+    texts = [mask(_output(rec)) for _r, rec in entries]
+    caps = _fair_caps([len(t) for t in texts], budget.output_chars(), budget.per_step_chars())
+    outputs = {
+        id(rec): (text, cap) for (_r, rec), text, cap in zip(entries, texts, caps, strict=True)
+    }
+    lines = []
+    for r in rounds:
+        if r.refusal:
+            lines.append(mask(f"round {r.number}: plan not run: {_one_line(r.error)}"))
+            continue
+        for number, rec in enumerate(r.records, 1):
+            summary = step_summary(rec.get("step") or {})
+            lines.append(mask(f"round {r.number}, step {number}: {summary} -> {step_status(rec)}"))
+            text, cap = outputs[id(rec)]
+            if text:
+                lines.extend(f"  {row}" for row in _cut(text, cap).splitlines())
+    return "\n".join(lines)
+
+
+# ---------------------------------------------------------------------------
+# The history entry
+# ---------------------------------------------------------------------------
+
+
+def _short_status(record: dict[str, Any]) -> str:
+    """A step's status for the history: no error text, no output."""
+    status = record.get("status")
+    result = record.get("result") or {}
+    if status in ("ok", "failed") and "returncode" in result:
+        return f"exit {result['returncode']}"
+    if status in ("ok", "failed", "refused", "skipped"):
+        return str(status)
+    return "not run"
+
+
+def history_entry(rounds: list[Round], tail: str = "") -> str:
+    """The assistant's history entry for a turn: one line per round from
+    each step's tool and target and status, then ``tail`` (the reply)."""
+    lines = []
+    for r in rounds:
+        if r.refusal:
+            state = f"not run (plan {_NOT_RUN.get(r.refusal, 'not run')})"
+            parts = [f"{step_summary(s)} -> {state}" for s in r.steps] or [f"no plan ({state})"]
+        else:
+            parts = [
+                f"{step_summary(rec.get('step') or {})} -> {_short_status(rec)}"
+                for rec in r.records
+            ]
+        lines.append(f"round {r.number}: " + "; ".join(parts))
+    if tail:
+        lines.append(tail)
+    return "\n".join(lines)
+
+
+# ---------------------------------------------------------------------------
+# The loop
+# ---------------------------------------------------------------------------
+
+
+def _plan_key(steps: list[dict[str, Any]]) -> str:
+    """The plan without its ids and descriptions: two plans that do the
+    same steps are the same plan."""
+    return json.dumps(
+        [[s.get("tool"), s.get("args")] for s in steps if isinstance(s, dict)],
+        sort_keys=True,
+        default=str,
+    )
+
+
+def _something_ran(rounds: list[Round]) -> bool:
+    return any(rec.get("status") in ("ok", "failed") for r in rounds for rec in r.records)
+
+
+def run_turn(
+    agent,
+    message: str,
+    execute: Callable[[int, list[dict[str, Any]], bool], RoundResult],
+    *,
+    think: Callable[[str, Callable], dict[str, Any]] | None = None,
+    notice: Callable[[str], None] | None = None,
+    budget: LoopBudget | None = None,
+) -> TurnResult:
+    """Play one user turn with ``agent`` (AgentCore: begin_turn,
+    plan_round, end_turn).
+
+    ``execute(round_number, steps, first)`` approves and runs one round's
+    steps; ``first`` is True for the first plan of the turn the user sees
+    (ask mode approves it; later rounds run read-only steps unasked).
+    ``think(label, call)`` runs ``call(on_chunk)``, the model call, e.g.
+    under a progress indicator labelled "round 2". ``notice(text)`` is
+    told about a round whose plan did not run.
+    """
+    budget = budget or LoopBudget()
+    think = think or (lambda _label, call: call(None))
+    notice = notice or (lambda _text: None)
+    agent.begin_turn(message)
+    turn = TurnResult()
+    state = {"request": message}
+
+    missing: list[str] = []  # the model's own "still missing" notes
+
+    def observations() -> str:
+        text = format_observations(turn.rounds, budget)
+        return "\n".join([text, *missing]) if missing else text
+
+    def ask() -> dict[str, Any]:
+        label = f"round {len(turn.rounds) + 1}"
+        obs = observations()
+        return think(
+            label,
+            lambda on_chunk: agent.plan_round(state["request"], obs, on_chunk=on_chunk),
+        )
+
+    def assess(final: bool) -> dict[str, Any]:
+        label = "final reply" if final else "checking the results"
+        obs = observations()
+        return think(
+            label,
+            lambda on_chunk: agent.assess_round(
+                state["request"], obs, final=final, on_chunk=on_chunk
+            ),
+        )
+
+    seen: list[str] = []
+    presented = False
+    while len(turn.rounds) < budget.rounds:
+        out = ask()
+        status = out.get("status")
+        if status == "reply":
+            return _finish(agent, turn, "reply", reply=str(out.get("reply", "")))
+        if status == "llm_unavailable" or (status == "plan_error" and not turn.rounds):
+            return _finish(agent, turn, str(status), error=str(out.get("error", "")))
+        number = len(turn.rounds) + 1
+        steps = out.get("plan") if isinstance(out.get("plan"), list) else []
+        key = _plan_key(steps)
+        if steps and key in seen:
+            notice(f"Round {number}: the same plan as an earlier round; asking for an answer.")
+            break
+        seen.append(key)
+        if status != "ok":
+            error = str(out.get("error", "the plan was not usable"))
+            turn.rounds.append(Round(number, steps, refusal=str(status), error=error))
+            notice(f"Round {number}: {error} (the model sees this in the next round)")
+            continue
+        result = execute(number, steps, not presented)
+        presented = True
+        if result.revision is not None:
+            note = result.revision
+            state["request"] = message if not note else f"{message} (revision note: {note})"
+            presented = False
+            seen.remove(key)
+            continue
+        turn.rounds.append(Round(number, steps, records=result.records))
+        if result.stop:
+            if not _something_ran(turn.rounds):
+                return _finish(agent, turn, "stopped")
+            break
+        if len(turn.rounds) >= budget.rounds:
+            break  # the final call below is the assessment of the last round
+        verdict = assess(final=False)
+        if verdict.get("status") == "answer":
+            return _finish(agent, turn, "reply", reply=str(verdict.get("answer", "")))
+        if verdict.get("status") == "llm_unavailable":
+            return _finish(agent, turn, "llm_unavailable", error=str(verdict.get("error", "")))
+        if verdict.get("status") == "more":
+            missing.append(f"after round {number}, still missing: {_one_line(verdict['missing'])}")
+    return _final_round(agent, turn, assess)
+
+
+def _final_round(agent, turn: TurnResult, assess) -> TurnResult:
+    """The last call: the answer-shaped prompt, only an answer possible."""
+    out = assess(final=True)
+    status = out.get("status")
+    if status == "answer":
+        return _finish(agent, turn, "reply", reply=str(out.get("answer", "")))
+    if status == "llm_unavailable":
+        return _finish(agent, turn, "llm_unavailable", error=str(out.get("error", "")))
+    return _finish(agent, turn, "fallback", reply=FALLBACK_REPLY)
+
+
+def _finish(
+    agent, turn: TurnResult, status: str, *, reply: str = "", error: str = ""
+) -> TurnResult:
+    turn.status, turn.reply, turn.error = status, reply, error
+    agent.end_turn(history_entry(turn.rounds, reply or error))
+    return turn
