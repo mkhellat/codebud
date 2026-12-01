@@ -688,6 +688,27 @@ class SafetyEngine:
         words = _split(step.get("args", {}).get("cmd", ""))
         return bool(words) and any(_starts_with_words(words, e) for e in self.powerful_commands)
 
+    def is_harmless(self, step: dict[str, Any]) -> bool:
+        """Return whether ``step`` only reads: file_read, or a command on the
+        harmless list that is not also powerful, needs no network and has
+        no notice from a registered layer.
+
+        In ask mode, the later rounds of a turn run such steps without
+        asking (the user approved the turn's first plan); everything else
+        is still asked. Whether the step may run at all is decided, as
+        always, by refusal_reason() at execution.
+        """
+        tool = step.get("tool")
+        if _registered(_STEP_NOTICES, step):
+            return False
+        if tool == "file_read":
+            return True
+        args = step.get("args", {})
+        if tool != "command" or args.get("network") or self.is_powerful(step):
+            return False
+        words = _split(args.get("cmd", ""))
+        return bool(words) and any(_starts_with_words(words, e) for e in self.harmless_commands)
+
     def confirmation_reason(self, step: dict[str, Any]) -> str | None:
         """Why ``step`` needs an explicit "y" in auto mode and `run`, or None.
 

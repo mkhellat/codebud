@@ -25,7 +25,7 @@ from codebud.cli.display import (
     visible,
 )
 from codebud.cli.errors import print_error
-from codebud.cli.steps import policy_for_mode, run_steps
+from codebud.cli.steps import RoundRunner, policy_for_mode
 from codebud.modes import MODES
 
 # chat warns once the next planner prompt reaches this share of num_ctx.
@@ -446,57 +446,61 @@ def _report_unusable(plan: dict) -> bool:
     return False
 
 
+def _review(state: ChatState):
+    """The review of a turn's first plan: run it, revise it (with an
+    optional note), or skip it. Nothing is asked in full-auto mode."""
+
+    def review(plan: dict) -> str | tuple[str, str]:
+        if state.agent.get_mode() == "full-auto":
+            return "run"  # unattended: no plan approval
+        try:
+            answer = input("  Run this plan? [y/N/r(evise)[: note]] ").strip()
+        except (EOFError, KeyboardInterrupt):
+            print(file=sys.stderr)
+            answer = "n"
+        if answer.lower() == "n" or answer == "":
+            return "skip"
+        if answer.lower().startswith("r"):
+            print(file=sys.stderr)
+            return ("revise", answer[1:].lstrip(": ").strip())
+        return "run"  # y / yes / anything else
+
+    return review
+
+
 def _handle_request(state: ChatState, message: str) -> None:
     agent = state.agent
-    plan = _with_progress(state, lambda on_chunk: agent.handle_user_message(message, on_chunk))
     state.turn += 1
-    if _report_unusable(plan):
-        return
-
-    state.last_plan = plan
     if agent.get_mode() == "plan":
+        plan = _with_progress(state, lambda on_chunk: agent.handle_user_message(message, on_chunk))
+        if _report_unusable(plan):
+            return
+        state.last_plan = plan
         print_plan(plan, verbose=state.args.verbose)
         print_status("plan mode: not executed (switch with /mode ask to run plans)\n")
         return
 
-    # Review: run it, revise it (with an optional note), or skip it.
-    while True:
-        print_plan(plan, verbose=state.args.verbose)
-        if agent.get_mode() == "full-auto":
-            review = "y"  # unattended: no plan approval
-        else:
-            try:
-                review = input("  Run this plan? [y/N/r(evise)[: note]] ").strip()
-            except (EOFError, KeyboardInterrupt):
-                print(file=sys.stderr)
-                review = "n"
-
-        if review.lower() == "n" or review == "":
-            print_status("-- skipped")
-            return
-        if not review.lower().startswith("r"):
-            break  # y / yes / anything else: run it
-        feedback = review[1:].lstrip(": ").strip()
-        revision = message if not feedback else f"{message} (revision note: {feedback})"
-        print(file=sys.stderr)
-        plan = _with_progress(
-            state, lambda on_chunk, text=revision: agent.handle_user_message(text, on_chunk)
-        )
-        if _report_unusable(plan):
-            return
-
-    outcome = run_steps(
-        agent, plan.get("plan", []), policy_for_mode(agent.get_mode()), verbose=state.args.verbose
+    # The turn loop: the first plan is reviewed and run as the mode says,
+    # later rounds run read-only steps unasked (ask mode), then the reply.
+    runner = RoundRunner(
+        agent,
+        policy_for_mode(agent.get_mode()),
+        review=_review(state),
+        verbose=state.args.verbose,
     )
-    if outcome.last_output is not None:
-        state.last_step_output = outcome.last_output
-    if outcome.ran or outcome.failed:
-        reply = _with_progress(
-            state, lambda on_chunk: agent.answer_after_steps(message, outcome.records, on_chunk)
-        )
-        if reply:
-            print_assistant_reply(reply)
-    if outcome.changed_files:
+    turn = agent.run_turn(
+        message, runner, think=common.thinker(state.args), notice=common.print_notice
+    )
+    if runner.last_plan is not None:
+        state.last_plan = runner.last_plan
+    if runner.outcome.last_output is not None:
+        state.last_step_output = runner.outcome.last_output
+    if turn.status in ("reply", "fallback"):
+        if turn.reply:
+            print_assistant_reply(turn.reply)
+    elif turn.status != "stopped":
+        print_error(turn.error or "unknown error", label="Plan error")
+    if runner.outcome.changed_files:
         hint = state.hints.after_changes()
         if hint:
             print_status(hint)

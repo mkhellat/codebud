@@ -1259,7 +1259,7 @@ it.
 @item Generation @tab @code{_call_ollama()} iterates @code{r.iter_lines()} @tab Each line is one NDJSON token fragment
 @item Streaming @tab @code{on_chunk} callback passed through AgentCore → LLMPlanner → call_llm @tab Decouples display from LLM layer
 @item Done signal @tab @code{chunk.get("done")} breaks the loop @tab Full text assembled from @code{chunks}
-@item JSON parse @tab @code{LLMPlanner._attempt()} calls @code{json.loads()}; the request carried a JSON schema (@code{format}) that Ollama enforces while generating @tab On failure: strips fences, retries once with a simpler prompt, then @code{AgentCore} falls back to a plain chat reply (@code{call_llm_plain()})
+@item JSON parse @tab @code{LLMPlanner._attempt()} calls @code{json.loads()} @tab On failure: strips fences, retries once with a simpler prompt, then @code{AgentCore} falls back to a plain chat reply (@code{call_llm_plain()})
 @item Model switch @tab @code{src/codebud/llm_stub.py::warm_model_sync()} @tab Blocking, streamed warm-up when @option{--model} or @code{/model} changes the model
 @item Idle / heartbeat @tab @code{src/codebud/llm_stub.py::ModelHeartbeat._ping()} @tab Sends ``hi'' every 4 min to reset keep_alive timer
 @item Unload @tab @code{src/codebud/core.py::AgentCore.close()} stops heartbeat @tab Model unloads naturally after next keep_alive expiry
@@ -1270,32 +1270,49 @@ The complete call chain for a single user request:
 
 @example
 src/codebud/cli/run.py cmd_run / cli/chat.py cmd_chat
-  → AgentCore.handle_user_message(message, on_chunk=prog.on_chunk)
-      → rag.context.retrieve(message, history)  [if the project has an index]
-      → LLMPlanner.generate_plan(message, on_chunk=on_chunk, history=...,
-                                 context_hits=...)
-          → LLMPlanner._build_prompt(message, history, context_hits)
-              → _render_prompt(...)  [drops context, then oldest turns,
-                                      to fit num_ctx]
-          → call_llm(prompt, on_chunk=on_chunk)
-              → _call_ollama(model, prompt, timeout, on_chunk)
-                  ← Ollama /api/generate  (streaming NDJSON)
-                      Phase 1: tokenize prompt
-                      Phase 2: prefill (KV cache built)
-                      Phase 3+4: generate + stream tokens
-                  → on_chunk(fragment)  [ProgressIndicator.on_chunk]
-          → json.loads(full_output)
-          → _validate_plan_structure(plan_json)
-          [invalid JSON: one retry with _build_retry_prompt()]
-          [missing tool arguments: one retry, problems appended to the
-           prompt; still missing → plan_invalid]
-      [planner failed: call_llm_plain() → plain chat reply,
-       with the same project context]
-      → AgentCore._validate_plan(plan_json)
-  → for each approved step: Executor.execute_plan(@{"plan": [step]@})
-      → ToolRegistry.get(tool).run(args)
-      → MemoryStore.add_snapshot(step, result)
-  → print results
+  → AgentCore.run_turn(message, RoundRunner(...), think=..., notice=...)
+      → loop.run_turn(agent, message, execute, ...)
+          → AgentCore.begin_turn(message)
+              → rag.context.retrieve(message, history)  [if indexed]
+          [each round, at most LoopBudget.rounds that run steps:]
+          → AgentCore.plan_round(message, observations)
+              → LLMPlanner.generate_plan(message, on_chunk=on_chunk,
+                                         history=..., context_hits=...,
+                                         observations=...)
+                  → LLMPlanner._build_prompt(...)
+                      → _render_prompt(...)  [drops context, then oldest
+                                              turns, to fit num_ctx]
+                  → call_llm(prompt, on_chunk=on_chunk, schema=...)
+                      → _call_ollama(model, prompt, timeout, on_chunk,
+                                     schema)  [the request's "format"]
+                          ← Ollama /api/generate  (streaming NDJSON)
+                              Phase 1: tokenize prompt
+                              Phase 2: prefill (KV cache built; the
+                                       static prefix is restored from
+                                       the cache in later rounds)
+                              Phase 3+4: generate + stream tokens
+                          → on_chunk(fragment)  [ProgressIndicator]
+                  → json.loads(full_output)
+                  → _validate_plan_structure(plan_json), arguments,
+                    mode and safety  [refused / invalid → observation]
+                  [invalid JSON, round 1 only: one retry with
+                   _build_retry_prompt()]
+              [round 1 planner failed: call_llm_plain() → plain reply]
+          → reply → AgentCore.end_turn(history entry); done
+          → plan  → execute(round, steps, first)  [RoundRunner]
+              → for each approved step:
+                  Executor.execute_plan(@{"plan": [step]@})
+                  → ToolRegistry.get(tool).run(args)
+                  → MemoryStore.add_snapshot(step, result)
+              → records → loop.format_observations()
+              → AgentCore.assess_round(message, observations)
+                  → call_llm_assess(...)  [answer-shaped prompt, same
+                                           call_llm path, ASSESS_SCHEMA]
+                  answer → end_turn; done
+                  more   → "still missing" note → next round
+          [rounds used up, plan repeated or stopped: one final call,
+           assess_round(final=True), ANSWER_SCHEMA: only an answer]
+  → print the reply
 @end example
 
 

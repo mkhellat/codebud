@@ -34,6 +34,42 @@ def _plan_error(msg="LLM returned empty output"):
     return {"status": "plan_error", "error": msg}
 
 
+class _TurnLoop:
+    """The real turn loop (codebud.loop.run_turn) over a fake planner: the
+    first round is the fake's handle_user_message, any round after it (the
+    model has observations) replies with ``answer``. The CLI tests check
+    what the CLI shows and asks; tests/test_agent_loop.py tests the loop."""
+
+    answer = "done"
+
+    def run_turn(self, message, execute, *, think=None, notice=None, budget=None):
+        from codebud.loop import run_turn
+
+        return run_turn(self, message, execute, think=think, notice=notice, budget=budget)
+
+    def begin_turn(self, message):
+        pass
+
+    def end_turn(self, content):
+        pass
+
+    def assess_round(self, request, observations, *, final=False, on_chunk=None):
+        return {"status": "answer", "answer": self.answer}
+
+    def plan_round(self, request, observations="", *, on_chunk=None):
+        if observations:
+            return {"status": "reply", "reply": self.answer}
+        out = self.handle_user_message(request, on_chunk)
+        if out.get("status") == "chat_reply":
+            return {"status": "reply", "reply": out["reply"]}
+        return out
+
+    def is_harmless(self, step):
+        return step.get("tool") == "file_read" or (
+            step.get("tool") == "command" and self.confirmation_reason(step) is None
+        )
+
+
 # ---------------------------------------------------------------------------
 # Doctor checks (unit)
 # ---------------------------------------------------------------------------
@@ -380,7 +416,7 @@ class TestModelOverride:
 
         seen = {}
 
-        class FakeAgent:
+        class FakeAgent(_TurnLoop):
             executor = MagicMock()
 
             def handle_user_message(self, msg, on_chunk=None):
@@ -455,7 +491,7 @@ class TestModelOverride:
         monkeypatch.setattr("codebud.llm_stub.list_models", fail)
         monkeypatch.setattr("codebud.cli.common.no_progress", lambda _: True)
 
-        class FakeAgent:
+        class FakeAgent(_TurnLoop):
             executor = MagicMock()
 
             def handle_user_message(self, msg, on_chunk=None):
@@ -540,7 +576,7 @@ class TestSubcommandRouting:
     def test_run_subcommand_plan_error(self, monkeypatch):
         """run subcommand exits 1 on plan_error."""
 
-        class FakeAgent:
+        class FakeAgent(_TurnLoop):
             executor = MagicMock()
 
             def handle_user_message(self, msg, on_chunk=None):
@@ -563,7 +599,7 @@ class TestSubcommandRouting:
         """The plan_error message must appear exactly once, not duplicated
         by two separate error-printing paths."""
 
-        class FakeAgent:
+        class FakeAgent(_TurnLoop):
             executor = MagicMock()
 
             def handle_user_message(self, msg, on_chunk=None):
@@ -588,10 +624,7 @@ class TestSubcommandRouting:
 
         ran = {}
 
-        class FakeAgent:
-            def answer_after_steps(self, message, records, on_chunk=None):
-                return ""
-
+        class FakeAgent(_TurnLoop):
             executor = MagicMock()
             executor.execute_plan = MagicMock(
                 return_value={
@@ -634,10 +667,7 @@ class TestSubcommandRouting:
         }
 
     def _fake_agent_with_plan(self, plan):
-        class FakeAgent:
-            def answer_after_steps(self, message, records, on_chunk=None):
-                return ""
-
+        class FakeAgent(_TurnLoop):
             executor = MagicMock()
             executor.execute_plan = MagicMock(
                 return_value={
@@ -865,10 +895,7 @@ class TestSubcommandRouting:
         }
         full_output = "\n".join(f"line{i}" for i in range(1, 30))
 
-        class FakeAgent:
-            def answer_after_steps(self, message, records, on_chunk=None):
-                return ""
-
+        class FakeAgent(_TurnLoop):
             executor = MagicMock()
             executor.execute_plan = MagicMock(
                 return_value={
@@ -917,10 +944,7 @@ class TestPlanSubcommand:
         return 0
 
     def _fake_agent_with_plan(self, plan, stdout=""):
-        class FakeAgent:
-            def answer_after_steps(self, message, records, on_chunk=None):
-                return ""
-
+        class FakeAgent(_TurnLoop):
             executor = MagicMock()
             executor.execute_plan = MagicMock(
                 return_value={
@@ -1094,11 +1118,8 @@ def _web_search_plan(query="latest ruff release"):
     }
 
 
-class FakeChatAgent:
+class FakeChatAgent(_TurnLoop):
     """Stand-in for AgentCore driven entirely through its public API."""
-
-    def answer_after_steps(self, message, records, on_chunk=None):
-        return ""
 
     def __init__(
         self, plan_by_message=None, model="fake-model", set_model_result=None, usage=(500, 8192)

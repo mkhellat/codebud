@@ -135,7 +135,13 @@ def step_target(step: dict[str, Any]) -> str:
     return ""
 
 
-def print_plan(plan: dict[str, Any], *, verbose: bool = False) -> None:
+def print_round(number: int, plan: dict[str, Any], *, verbose: bool = False) -> None:
+    """Print a later round's plan of a turn: like print_plan, headed
+    "Round N (K steps)"."""
+    print_plan(plan, verbose=verbose, title=f"Round {number}")
+
+
+def print_plan(plan: dict[str, Any], *, verbose: bool = False, title: str = "Plan") -> None:
     """Print a human-readable summary of a plan dict.
 
     Each step shows what it acts on (step_target()) as well as the model's
@@ -143,7 +149,7 @@ def print_plan(plan: dict[str, Any], *, verbose: bool = False) -> None:
     """
     steps: list[dict] = plan.get("plan", [])
     n = len(steps)
-    _err(f"\n{_BOLD}Plan ({n} step{'s' if n != 1 else ''}){_RESET}")
+    _err(f"\n{_BOLD}{title} ({n} step{'s' if n != 1 else ''}){_RESET}")
     for i, step in enumerate(steps, 1):
         tool = step.get("tool", "?")
         desc = visible(step.get("description", ""))
@@ -239,8 +245,10 @@ class ProgressIndicator:
 
     _SPINNER = "|/-\\"
 
-    def __init__(self, no_progress: bool = False):
+    def __init__(self, no_progress: bool = False, label: str = ""):
         self._no_progress = no_progress or not _IS_TTY
+        # What the model is working on, e.g. "round 2" of a turn.
+        self._label = f" ({label})" if label else ""
         self._started = 0.0
         self._first_chunk_time: float | None = None
         self._token_count = 0
@@ -296,13 +304,13 @@ class ProgressIndicator:
             self._spinner_idx += 1
             if self._first_chunk_time is None:
                 # Prefill phase
-                msg = f"\r{spin_char} Thinking... {elapsed:.0f}s (prefill)"
+                msg = f"\r{spin_char} Thinking{self._label}... {elapsed:.0f}s (prefill)"
             else:
                 # Generation phase
                 since_start = time.monotonic() - self._first_chunk_time
                 rate = self._token_count / since_start if since_start > 0 else 0
                 msg = (
-                    f"\r{spin_char} Generating... "
+                    f"\r{spin_char} Generating{self._label}... "
                     f"tokens: {self._token_count} | {rate:.1f} t/s | "
                     f"{elapsed:.0f}s elapsed"
                 )

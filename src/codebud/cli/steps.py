@@ -1,31 +1,44 @@
 """
 codebud/cli/steps.py
 
-Running a plan's steps one by one -- shared by `codebud run`, `codebud
+Running a round's steps one by one -- shared by `codebud run`, `codebud
 plan --execute` and `codebud chat`, which used to have a copy each.
 
 How much is asked depends on the approval policy:
 
 - "ask"        every step: "Execute step N? [y/N/a(all)/q(quit)]"; "a" runs
                the rest without asking, "q" stops (chat in ask/edit mode,
-               run -i)
+               run -i). In a later round of a turn (``later``), read-only
+               steps (AgentCore.is_harmless) run without asking: the user
+               approved the turn's first plan; every other step is asked.
 - "auto"       steps run unprompted, except those with a confirmation
                reason -- powerful commands, web searches -- which ask
                "Run it? [y/N]" (chat in auto mode, run)
 - "full-auto"  nothing is asked (chat in full-auto mode, run --yes,
-               plan --execute)
+               plan --execute --yes)
 
-The first step that fails stops the run; the caller decides what that
-means (run and plan exit 1, chat carries on with the conversation).
+The first step that fails stops the round; the model sees that in the
+next round of the turn (codebud/loop.py). RoundRunner is the turn loop's
+``execute``: it shows each round's plan, asks for the first plan's review
+when the caller wants one, runs the steps and adds them up for the caller.
 """
 
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
 from codebud import privacy
-from codebud.cli.display import print_status, print_step_header, print_step_result, print_warning
+from codebud.cli.display import (
+    print_plan,
+    print_round,
+    print_status,
+    print_step_header,
+    print_step_result,
+    print_warning,
+)
 from codebud.cli.errors import print_error
+from codebud.loop import RoundResult
 from codebud.safety import egress_reason
 
 POLICIES = ("ask", "auto", "full-auto")
@@ -34,16 +47,29 @@ POLICIES = ("ask", "auto", "full-auto")
 @dataclass
 class StepsOutcome:
     ran: int = 0
-    failed: bool = False  # a step failed; the rest did not run
+    failed: bool = False  # a step failed; the rest of its round did not run
     unconfirmed: int = 0  # needed a "y" but nobody could answer (no terminal)
     changed_files: bool = False  # a step could have changed project files
+    aborted: bool = False  # the user answered "q": the turn stops
     last_output: dict[str, Any] | None = None
     outputs: list[dict[str, Any]] = field(default_factory=list)
-    # One entry per step of the plan, in order: {"step": the step dict,
-    # "status": ok | failed | skipped | refused | unconfirmed | "not run",
-    # "result": stdout/stderr/returncode when it ran, "error": text when
-    # refused or crashed}. Feeds AgentCore.answer_after_steps.
+    # One entry per step, in order: {"step": the step dict, "status": ok |
+    # failed | skipped | refused | unconfirmed | "not run", "result":
+    # stdout/stderr/returncode when it ran, "error": text when refused or
+    # crashed}. They become the turn loop's observations.
     records: list[dict[str, Any]] = field(default_factory=list)
+
+    def add(self, other: "StepsOutcome") -> None:
+        """Add one round's outcome to this (a turn's) total."""
+        self.ran += other.ran
+        self.failed |= other.failed
+        self.unconfirmed += other.unconfirmed
+        self.changed_files |= other.changed_files
+        self.aborted |= other.aborted
+        if other.last_output is not None:
+            self.last_output = other.last_output
+        self.outputs.extend(other.outputs)
+        self.records.extend(other.records)
 
 
 def policy_for_mode(mode: str) -> str:
@@ -65,9 +91,19 @@ def _ask(prompt: str) -> str | None:
 
 
 def run_steps(
-    agent, steps: list[dict], policy: str, *, verbose: bool = False, full_output: bool = False
+    agent,
+    steps: list[dict],
+    policy: str,
+    *,
+    later: bool = False,
+    verbose: bool = False,
+    full_output: bool = False,
 ) -> StepsOutcome:
-    """Approve and execute ``steps`` in order under ``policy``."""
+    """Approve and execute ``steps`` in order under ``policy``.
+
+    ``later``: these are a later round of a turn whose first plan the user
+    approved; in ask mode its read-only steps run without asking.
+    """
     if policy not in POLICIES:
         raise ValueError(f"unknown approval policy: {policy}")
     outcome = StepsOutcome()
@@ -90,10 +126,11 @@ def run_steps(
                 print_status("-- skipped")
                 continue
 
-        if ask_each:
+        if ask_each and not (later and agent.is_harmless(step)):
             answer = _ask(f"  Execute step {number}? [y/N/a(all)/q(quit)] ")
             if answer is None or answer == "q":
                 print_status("-- aborted")
+                outcome.aborted = True
                 break
             if answer == "a":
                 ask_each = False  # this step and the rest run without asking
@@ -142,3 +179,63 @@ def run_steps(
         outcome.last_output = out
         outcome.outputs.append(out)
     return outcome
+
+
+# What a review of the turn's first plan answers: "run", "skip", or
+# ("revise", note).
+Review = Callable[[dict[str, Any]], "str | tuple[str, str]"]
+
+
+class RoundRunner:
+    """The turn loop's ``execute`` for the CLI (and scripts): shows each
+    round's plan, runs its steps under ``policy``, and keeps the turn's
+    total in ``outcome``.
+
+    ``review``, if given, is asked about the turn's first plan before it
+    runs (chat's "Run this plan? [y/N/r(evise)]"); later rounds are not
+    reviewed. ``last_plan`` is the last plan shown (chat's /plan).
+    """
+
+    def __init__(
+        self,
+        agent,
+        policy: str,
+        *,
+        review: Review | None = None,
+        verbose: bool = False,
+        full_output: bool = False,
+    ):
+        self.agent = agent
+        self.policy = policy
+        self.review = review
+        self.verbose = verbose
+        self.full_output = full_output
+        self.outcome = StepsOutcome()
+        self.last_plan: dict[str, Any] | None = None
+
+    def __call__(self, number: int, steps: list[dict], first: bool) -> RoundResult:
+        plan = {"status": "ok", "plan": steps}
+        self.last_plan = plan
+        if number == 1:
+            print_plan(plan, verbose=self.verbose)
+        else:
+            print_round(number, plan, verbose=self.verbose)
+        if first and self.review is not None:
+            verdict = self.review(plan)
+            if isinstance(verdict, tuple):
+                return RoundResult(revision=verdict[1])
+            if verdict != "run":
+                print_status("-- skipped")
+                return RoundResult(
+                    records=[{"step": s, "status": "skipped"} for s in steps], stop=True
+                )
+        outcome = run_steps(
+            self.agent,
+            steps,
+            self.policy,
+            later=not first,
+            verbose=self.verbose,
+            full_output=self.full_output,
+        )
+        self.outcome.add(outcome)
+        return RoundResult(records=outcome.records, stop=outcome.aborted)
