@@ -16,7 +16,7 @@ from codebud.cli import doctor
 from codebud.cli.errors import explain
 
 
-def _unavailable(prompt, on_chunk=None, timeout=600.0):
+def _unavailable(prompt, on_chunk=None, timeout=600.0, schema=None):
     raise llm_stub.LLMUnavailable("Ollama is not reachable at http://localhost:11434")
 
 
@@ -64,7 +64,9 @@ def test_core_reports_it_instead_of_an_empty_chat_reply(agent, monkeypatch):
 def test_chat_fallback_losing_the_backend_is_reported(agent, monkeypatch):
     """The plain-reply fallback can also find the backend gone."""
     monkeypatch.setattr(
-        planner_mod, "call_llm", lambda prompt, on_chunk=None: json.dumps({"status": "plan_error"})
+        planner_mod,
+        "call_llm",
+        lambda prompt, on_chunk=None, schema=None: json.dumps({"status": "plan_error"}),
     )
 
     def plain(*a, **k):

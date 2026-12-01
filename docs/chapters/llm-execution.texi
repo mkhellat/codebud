@@ -1259,7 +1259,7 @@ it.
 @item Generation @tab @code{_call_ollama()} iterates @code{r.iter_lines()} @tab Each line is one NDJSON token fragment
 @item Streaming @tab @code{on_chunk} callback passed through AgentCore → LLMPlanner → call_llm @tab Decouples display from LLM layer
 @item Done signal @tab @code{chunk.get("done")} breaks the loop @tab Full text assembled from @code{chunks}
-@item JSON parse @tab @code{LLMPlanner._attempt()} calls @code{json.loads()} @tab On failure: strips fences, retries once with a simpler prompt, then @code{AgentCore} falls back to a plain chat reply (@code{call_llm_plain()})
+@item JSON parse @tab @code{LLMPlanner._attempt()} calls @code{json.loads()}; the request carried a JSON schema (@code{format}) that Ollama enforces while generating @tab On failure: strips fences, retries once with a simpler prompt, then @code{AgentCore} falls back to a plain chat reply (@code{call_llm_plain()})
 @item Model switch @tab @code{src/codebud/llm_stub.py::warm_model_sync()} @tab Blocking, streamed warm-up when @option{--model} or @code{/model} changes the model
 @item Idle / heartbeat @tab @code{src/codebud/llm_stub.py::ModelHeartbeat._ping()} @tab Sends ``hi'' every 4 min to reset keep_alive timer
 @item Unload @tab @code{src/codebud/core.py::AgentCore.close()} stops heartbeat @tab Model unloads naturally after next keep_alive expiry

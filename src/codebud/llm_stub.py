@@ -199,6 +199,7 @@ def call_llm(
     prompt: str,
     timeout: float = 600.0,
     on_chunk: Callable[[str], None] | None = None,
+    schema: dict | None = None,
 ) -> str:
     """Send ``prompt`` to the configured LLM and return the raw text output.
 
@@ -213,6 +214,14 @@ def call_llm(
     ``on_chunk`` is an optional callback that receives each text fragment as
     it arrives from the model.  The CLI uses this to drive the progress
     indicator without coupling the display code to this module.
+
+    ``schema`` is an optional JSON schema the output must follow. Ollama
+    enforces it while generating (the request's ``format`` field), so the
+    output is valid JSON of that shape whatever the model would have said.
+    The OpenAI backend ignores it: structured outputs there need a model
+    that supports them and a stricter schema dialect than the one used
+    here, and the default model (gpt-3.5-turbo) does not, so its requests
+    stay as they were.
     """
 
     chosen = backend()
@@ -244,7 +253,7 @@ def call_llm(
             f"Ollama is not reachable at {ollama_base()}. Prompts are never sent "
             "anywhere else unless you choose CODEBUD_BACKEND=openai."
         )
-    return _call_ollama(ollama_model, prompt, timeout, on_chunk=on_chunk)
+    return _call_ollama(ollama_model, prompt, timeout, on_chunk=on_chunk, schema=schema)
 
 
 def _call_openai(prompt: str) -> str:
@@ -629,6 +638,7 @@ def _call_ollama(
     prompt: str,
     timeout: float,
     on_chunk: Callable[[str], None] | None = None,
+    schema: dict | None = None,
 ) -> str:
     """Stream from the Ollama generate endpoint and return the full text.
 
@@ -639,9 +649,21 @@ def _call_ollama(
 
     ``on_chunk`` is called with each response fragment so callers can drive
     a live progress indicator without blocking.
+
+    ``schema``, when given, is sent as the request's ``format``: Ollama
+    then constrains the output to that JSON schema.
     """
     import json as _json
     import time as _time
+
+    payload: dict = {
+        "model": model,
+        "prompt": prompt,
+        "stream": True,
+        "options": {"temperature": 0, "num_ctx": num_ctx(), **sampling_options()},
+    }
+    if schema is not None:
+        payload["format"] = schema
 
     deadline = _time.monotonic() + timeout
     chunks = []
@@ -649,12 +671,7 @@ def _call_ollama(
         r = requests.post(
             f"{ollama_base()}/api/generate",
             proxies=ollama_proxies(ollama_base()),
-            json={
-                "model": model,
-                "prompt": prompt,
-                "stream": True,
-                "options": {"temperature": 0, "num_ctx": num_ctx(), **sampling_options()},
-            },
+            json=payload,
             stream=True,
             timeout=(10, timeout),
         )

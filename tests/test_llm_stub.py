@@ -37,7 +37,7 @@ def test_ollama_path(monkeypatch):
     monkeypatch.setattr(llm_stub, "_ollama_available", lambda: True)
     called = {}
 
-    def fake_call(model, prompt, timeout, on_chunk=None):
+    def fake_call(model, prompt, timeout, on_chunk=None, schema=None):
         called["model"] = model
         called["prompt"] = prompt
         return "ollama-output"
@@ -193,7 +193,7 @@ def test_warm_model_sync_request_failure(monkeypatch):
 
 
 def test_summarize_without_a_backend_returns_nothing(monkeypatch):
-    def unavailable(prompt, timeout=600.0, on_chunk=None):
+    def unavailable(prompt, timeout=600.0, on_chunk=None, schema=None):
         raise llm_stub.LLMUnavailable("Ollama is not reachable")
 
     monkeypatch.setattr(llm_stub, "call_llm", unavailable)
@@ -203,7 +203,7 @@ def test_summarize_without_a_backend_returns_nothing(monkeypatch):
 def test_summarize_conversation_sends_turns_and_strips_reply(monkeypatch):
     captured = {}
 
-    def fake_call_llm(prompt, timeout=600.0, on_chunk=None):
+    def fake_call_llm(prompt, timeout=600.0, on_chunk=None, schema=None):
         captured["prompt"] = prompt
         return "  A short summary.  \n"
 

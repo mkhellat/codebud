@@ -39,6 +39,10 @@ a safety policy you can read and change.
   step needs a shell, or made only of echo steps, goes back to the
   model once with the reason.
 
+  With Ollama the model's output is constrained, while it is generated,
+  to the JSON codebud expects (a reply, a plan or a plan error), so a
+  small model cannot return prose where a plan is needed.
+
   CODEBUD_TEMPERATURE and CODEBUD_SEED (or temperature and seed in
   config.toml) make model runs repeatable; chat_eval.py uses them.
 
