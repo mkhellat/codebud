@@ -55,7 +55,8 @@ a safety policy you can read and change.
   which the model checks its answer against what the steps printed and
   confirms, corrects or asks for another round.  Set it with --effort on
   chat, run and plan, /effort in a chat, CODEBUD_EFFORT or effort in
-  config.toml; the chat shows and saves it.
+  config.toml; the chat shows and saves it, and chat_eval.py takes
+  --effort.
 
 ** Privacy
 

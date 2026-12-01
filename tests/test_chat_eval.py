@@ -382,3 +382,38 @@ class TestTurnTimeout:
         assert "turn 2: timeout" in err
         assert "turn 3: skipped" in err
         assert "turn 1" not in out
+
+
+class TestEffort:
+    scenario = {
+        "fixture": {"a.txt": "x"},
+        "turns": [{"request": "only", "checks": [{"text_contains_any": ["high"]}]}],
+    }
+
+    @staticmethod
+    def effort_turn(agent, request):
+        text = os.environ.get("CODEBUD_EFFORT", "unset")
+        return {"plan": {"status": "chat_reply", "reply": text}, "steps": []}
+
+    def test_default_and_choices(self):
+        parser = chat_eval.build_parser()
+        assert parser.parse_args(["m"]).effort == "low"
+        assert parser.parse_args(["--effort", "high", "m"]).effort == "high"
+        with pytest.raises(SystemExit):
+            parser.parse_args(["--effort", "extreme", "m"])
+
+    def test_child_gets_the_level_and_records_carry_it(self):
+        records = chat_eval.run_model(
+            "m", self.scenario, 30, turn_runner=self.effort_turn, effort="high"
+        )
+        assert records[0]["final_text"] == "high"
+        assert records[0]["effort"] == "high"
+        assert all(c["passed"] for c in records[0]["checks"])
+
+    def test_the_default_run_is_low(self):
+        records = chat_eval.run_model("m", self.scenario, 30, turn_runner=self.effort_turn)
+        assert records[0]["final_text"] == "low" and records[0]["effort"] == "low"
+
+    def test_the_summary_line_names_the_level(self):
+        rec = {"checks": [{"passed": True}], "seconds": 4, "status": "ok", "effort": "medium"}
+        assert chat_eval.summarize("m", [[rec]]) == "m: 1/1 checks passed, 4 s, effort medium"
