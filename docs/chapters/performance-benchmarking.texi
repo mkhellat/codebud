@@ -856,6 +856,10 @@ the code apart: the same scenario scored 12/13 in one run and 9/13 in
 the next.  Each run therefore sends @option{--temperature} (default 0)
 and @option{--seed} (default 42) to Codebud, as @env{CODEBUD_TEMPERATURE}
 and @env{CODEBUD_SEED}, which pass them to the model with every request.
+@option{--effort} (@samp{low}, the default, @samp{medium} or @samp{high})
+sets the turn budget (@env{CODEBUD_EFFORT}, @pxref{Effort Levels}); the
+JSON records carry it and the summary line ends with @samp{effort
+@var{level}}, so runs at different levels can be compared.
 @option{--repeat N} (default 1) plays each model's scenario @var{N}
 times, each in a fresh child process and a fresh project; the JSON
 records carry a @code{run} number, and the summary shows each run's score
