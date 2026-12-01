@@ -32,6 +32,7 @@ from .llm_stub import (
     ModelHeartbeat,
     call_llm_assess,
     call_llm_plain,
+    call_llm_review,
     list_models,
     num_ctx,
     prewarm_model,
@@ -258,6 +259,43 @@ class AgentCore:
             if not final and out.get("status") == "more" and str(out.get("missing") or "").strip():
                 return {"status": "more", "missing": str(out["missing"])}
         return {"status": "assess_error", "error": "LLM returned an unusable assessment"}
+
+    def review_round(
+        self,
+        request: str,
+        observations: str,
+        draft: str,
+        *,
+        on_chunk: Callable[[str], None] | None = None,
+    ) -> dict[str, Any]:
+        """The review pass: one model call that checks ``draft`` against
+        the observations. Returns {"status": "confirmed"}, {"status":
+        "corrected", "answer"}, {"status": "more", "missing"}, or
+        {"status": "review_error"} for unusable output (the caller keeps
+        the draft) or {"status": "llm_unavailable"}."""
+        try:
+            raw = call_llm_review(
+                request,
+                observations,
+                draft,
+                history=self._history[:-1],
+                on_chunk=on_chunk,
+            )
+        except LLMUnavailable as exc:
+            return {"status": "llm_unavailable", "error": str(exc)}
+        try:
+            out = json.loads(raw)
+        except Exception:
+            return {"status": "review_error", "error": "LLM returned invalid JSON"}
+        if isinstance(out, dict):
+            status = out.get("status")
+            if status == "confirmed":
+                return {"status": "confirmed"}
+            if status == "corrected" and str(out.get("answer") or "").strip():
+                return {"status": "corrected", "answer": str(out["answer"])}
+            if status == "more" and str(out.get("missing") or "").strip():
+                return {"status": "more", "missing": str(out["missing"])}
+        return {"status": "review_error", "error": "LLM returned an unusable review"}
 
     def end_turn(self, content: str) -> None:
         """End a turn: record the assistant's entry (loop.history_entry)."""

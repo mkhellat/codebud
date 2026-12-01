@@ -156,9 +156,13 @@ rules (@code{AgentCore.confirmation_reason(step)}) in every round.
 @strong{Observations} (@code{loop.format_observations()}): one line per
 step, @samp{round @var{k}, step @var{n}: tool(target) -> status}, with its
 output indented; secrets masked; bounded by the turn's budget
-(@code{loop.LoopBudget}: at most 3 rounds that run steps, and 30% of
-@env{CODEBUD_NUM_CTX} for step output, the largest outputs cut first,
-head and tail kept).
+(@code{loop.LoopBudget}: a number of rounds that run steps and a share
+of @env{CODEBUD_NUM_CTX} for step output, the largest outputs cut first,
+head and tail kept; capped so the planner prompt's fixed part still
+fits).  The effort level (@code{codebud/effort.py}, @pxref{Effort Levels})
+picks the budget from one table: low 3 rounds and 30%, medium 5 and 40%,
+high 8 and 50%; medium and high also turn the review on.  The levels are
+resource budgets only, never prompt text.
 
 @item
 @strong{Assessment} (@code{AgentCore.assess_round()}, after each round
@@ -173,6 +177,18 @@ turn with that text, or @code{@{"status": "more", "missing": ...@}}.  The
 @code{missing} note is added to the observations as @samp{after round
 @var{k}, still missing: @dots{}} and the next round plans with it.
 Unusable output is treated as @code{more} with no note.
+
+@item
+@strong{Review} (@code{AgentCore.review_round()}, medium and high effort):
+once an assessment or the final call has given a draft answer, one call
+with the answering prompt plus the draft and the instruction to check it
+against the observations.  Its schema (@code{REVIEW_SCHEMA}) allows
+@code{@{"status": "confirmed"@}} (the draft stands),
+@code{@{"status": "corrected", "answer": ...@}} (that replaces it) or
+@code{@{"status": "more", "missing": ...@}}: with a round left the
+missing text joins the observations and the loop goes on (so a turn has
+at most one review per round); with none left, or after the final call,
+the draft stands.  Unusable review output keeps the draft.
 
 @item
 @strong{Stopping}: a reply or an answer ends the turn.  When the rounds

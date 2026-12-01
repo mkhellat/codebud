@@ -65,6 +65,12 @@ values are ignored with a warning.
 @tab Sampling temperature (a number, for example @code{0}) sent to Ollama
 with every model request.  Unset sends nothing new; invalid values are
 ignored with a warning.  For repeatable runs (@pxref{Chat Session Evaluation}).
+@item @env{CODEBUD_EFFORT}
+@tab @code{low}
+@tab How much work one request may take: @code{low}, @code{medium} or
+@code{high} (rounds, share of the context window for step output, a
+review pass; @pxref{Effort Levels}).  @option{--effort} and @code{/effort}
+set it too.  Invalid values are warned about once and mean @code{low}.
 @item @env{CODEBUD_SEED}
 @tab @emph{(unset)}
 @tab Sampling seed (an integer) sent to Ollama with every model request.
@@ -208,6 +214,7 @@ from, highest first:
 @item @code{num_ctx} @tab @env{CODEBUD_NUM_CTX} @tab integer (user file only)
 @item @code{temperature} @tab @env{CODEBUD_TEMPERATURE} @tab number
 @item @code{seed} @tab @env{CODEBUD_SEED} @tab integer
+@item @code{effort} @tab @env{CODEBUD_EFFORT} @tab @code{"low"} / @code{"medium"} / @code{"high"}
 @item @code{openai_api_key} @tab @env{OPENAI_API_KEY} @tab string (user file only)
 @item @code{openai_model} @tab @env{OPENAI_MODEL} @tab string (user file only)
 @item @code{web_search} @tab @env{WEB_SEARCH_ENABLED} @tab @code{true} / @code{false} (user file only)

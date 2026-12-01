@@ -53,6 +53,9 @@ def _isolated_codebud_dirs(tmp_path, tmp_path_factory, monkeypatch):
 
     monkeypatch.delenv("CODEBUD_PRIVACY", raising=False)
     monkeypatch.delenv("CODEBUD_PROFILE", raising=False)
+    # (setenv first, so the variable is restored when a test sets it.)
+    monkeypatch.setenv("CODEBUD_EFFORT", "low")
+    monkeypatch.delenv("CODEBUD_EFFORT")
     monkeypatch.setattr(profiles, "_active", profiles.BUILTIN[profiles.DEFAULT])
     monkeypatch.setattr(paths, "PROFILE_POLICY_DIR", None)
     monkeypatch.setattr(settings, "_applied", {})
