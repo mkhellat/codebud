@@ -32,6 +32,7 @@ nobase_python_PYTHON = \
 	codebud/integrity.py \
 	codebud/isolation.py \
 	codebud/llm_stub.py \
+	codebud/loop.py \
 	codebud/memory.py \
 	codebud/modes.py \
 	codebud/paths.py \

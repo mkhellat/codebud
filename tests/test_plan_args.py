@@ -2,9 +2,9 @@
 tests/test_plan_args.py
 
 Plans whose steps miss a tool's required arguments (open product issue 5):
-the planner asks the model once more, saying what was wrong, and reports
-the plan as invalid if it is still wrong -- instead of accepting it and
-failing at execution.
+the planner reports the plan as invalid, saying what was wrong, instead of
+accepting it and failing at execution; the turn loop shows that to the
+model in the next round.
 """
 
 import json
@@ -46,7 +46,7 @@ def answers(monkeypatch):
     """Queue model answers; record the prompts sent."""
     state = {"queue": [], "prompts": []}
 
-    def fake_call(prompt, on_chunk=None):
+    def fake_call(prompt, on_chunk=None, schema=None):
         state["prompts"].append(prompt)
         return json.dumps(state["queue"].pop(0))
 
@@ -81,20 +81,15 @@ def test_extra_arguments_alone_are_tolerated(planner):
     assert planner._arg_problems({"plan": [step]}) == []
 
 
-def test_invalid_plan_gets_one_retry_with_feedback(planner, answers):
+def test_invalid_plan_is_reported_with_its_plan(planner, answers):
+    """No retry in the planner: the turn loop shows the problem to the
+    model in the next round (tests/test_agent_loop.py)."""
     answers["queue"] = [BAD, GOOD]
-    assert planner.generate_plan("read the file") == GOOD
-    first, second = answers["prompts"]
-    assert second.startswith(first)  # same prefix: the prompt cache still applies
-    assert 'step 2 (file_read) needs "path"; it gave file_path' in second[len(first) :]
-
-
-def test_still_invalid_after_the_retry_is_reported(planner, answers):
-    answers["queue"] = [BAD, BAD]
     result = planner.generate_plan("read the file")
     assert result["status"] == "plan_invalid"
     assert 'step 2 (file_read) needs "path"; it gave file_path' in result["error"]
-    assert len(answers["prompts"]) == 2
+    assert result["plan"] == BAD["plan"]
+    assert len(answers["prompts"]) == 1
 
 
 def test_core_reports_an_invalid_plan_instead_of_chatting(tmp_path, monkeypatch):

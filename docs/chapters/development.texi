@@ -46,9 +46,14 @@ network access use @code{unittest.mock.patch} to replace @code{call_llm}.
 tests/
 ├── conftest.py                  isolates XDG and legacy data dirs per test;
 │                                embeddings use the offline stub
-├── test_answer_after_steps.py   answer from step results: identity, bounds,
-│                                masking, history outcome, run and chat
-├── test_backend.py              explicit backend, no OpenAI fallback,
+├── test_agent_loop.py           the turn loop: rounds, observations (same
+│                                prompt prefix, bounded, masked), refused
+│                                and invalid plans as observations, budget,
+│                                assessment after a round, final answer call,
+│                                no-progress stop, history,
+│                                approval per mode, run and chat rendering,
+│                                identity facts
+├── test_backend.py             explicit backend, no OpenAI fallback,
 │                                llm_unavailable, doctor
 ├── test_build.py                Makefile.am lists every module, data file
 │                                and chapter
@@ -121,8 +126,8 @@ tests/
 │                                contents, staging, MANIFEST.in prune
 ├── test_paths.py                XDG/.codebud lookup, migration, version,
 │                                python -m codebud
-├── test_plan_args.py            required tool arguments, retry with
-│                                feedback, plan_invalid
+├── test_plan_args.py            required tool arguments, plan_invalid
+│                                with the reason
 ├── test_planner.py              prompt content, retry, context budget
 ├── test_privacy.py              privacy dial: locked/private/trusted,
 │                                trust never lifts safety
@@ -164,8 +169,8 @@ tests/
 │                                clusters, tar old style), wrappers, layers
 ├── test_remote_ollama.py        remote Ollama: https notice, plain http
 │                                refused unless allowed
-├── test_reply_or_plan.py        direct replies, echo-only and shell-syntax
-│                                plans sent back once
+├── test_reply_or_plan.py        direct replies, refused plans reported
+│                                once, the prompt's identity facts
 ├── test_safety_awk_sed.py       awk/sed forms that run programs or write
 │                                files are refused; ordinary use is not
 ├── test_safety_executor_patcher.py  safety policy, executor, patching
@@ -199,6 +204,9 @@ tests/
 ├── test_step_checks.py          the core's hook for registered step checks
 ├── test_steps.py                shared step loop: approval policies, the
 │                                first failure stops the run
+├── test_structured_output.py   model calls ask Ollama for schema-constrained
+│                                output: a planning round, the assessment
+│                                (answer or more) and the final answer
 ├── test_terminal_safety.py     control characters in replies, output and
 │                                errors are escaped, not obeyed
 └── test_tools.py                tool and doctor regression tests
