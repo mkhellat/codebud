@@ -284,7 +284,7 @@ class AgentCore:
     ) -> dict[str, Any]:
         """The review pass: one model call that checks ``draft`` against
         the observations. Returns {"status": "confirmed"}, {"status":
-        "corrected", "answer"}, {"status": "more", "missing"}, or
+        "revised", "answer"}, {"status": "more", "missing"}, or
         {"status": "review_error"} for unusable output (the caller keeps
         the draft) or {"status": "llm_unavailable"}."""
         try:
@@ -306,8 +306,8 @@ class AgentCore:
             status = out.get("status")
             if status == "confirmed":
                 return {"status": "confirmed"}
-            if status == "corrected" and str(out.get("answer") or "").strip():
-                return {"status": "corrected", "answer": str(out["answer"])}
+            if status == "revised" and str(out.get("answer") or "").strip():
+                return {"status": "revised", "answer": str(out["answer"])}
             if status == "more" and str(out.get("missing") or "").strip():
                 return {"status": "more", "missing": str(out["missing"])}
         return {"status": "review_error", "error": "LLM returned an unusable review"}

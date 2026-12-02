@@ -204,6 +204,19 @@ turn with that text, or @code{@{"status": "more", "missing": ...@}}.  The
 only, as @samp{after round @var{k}, still missing: @dots{}}.  The
 assessment, the final answer and the review never see it, and neither does
 the round after next: the note is the model's own text, and it echoes it.
+
+The instruction itself shows both JSON forms, and the final call's and the
+review's instructions show theirs.  The schema alone only masks tokens: a
+choice the prompt never names gets almost no probability from the model,
+and the masked decoding then picks between words the model never
+considered.  Measured on the 3B model (2026-12-02), with the old
+instruction both @code{answer} and @code{more} had a probability near 0
+on every assessment while the model's own word was right (@samp{error}
+after failed steps, @samp{success} otherwise), so a turn often stopped
+after a failure; with the forms shown, the chosen status carries 0.6--0.9
+and follows that judgment.  For the same reason no status begins with a
+verdict word: the review's revised form was called @code{corrected}, and
+the model's @samp{correct} (the draft is right) was completed into it.
 Unusable output is treated as @code{more} with no note.
 
 @item
@@ -212,7 +225,7 @@ once an assessment or the final call has given a draft answer, one call
 with the answering prompt plus the draft and the instruction to check it
 against the observations.  Its schema (@code{REVIEW_SCHEMA}) allows
 @code{@{"status": "confirmed"@}} (the draft stands),
-@code{@{"status": "corrected", "answer": ...@}} (that replaces it) or
+@code{@{"status": "revised", "answer": ...@}} (that replaces it) or
 @code{@{"status": "more", "missing": ...@}}: with a round left the
 missing text joins the observations and the loop goes on (so a turn has
 at most one review per round); with none left, or after the final call,

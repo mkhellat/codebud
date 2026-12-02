@@ -717,8 +717,8 @@ def _confirmed():
     return {"status": "confirmed"}
 
 
-def _corrected(text):
-    return {"status": "corrected", "answer": text}
+def _revised(text):
+    return {"status": "revised", "answer": text}
 
 
 def _reviewing(rounds=5):
@@ -758,10 +758,10 @@ def test_the_review_prompt_is_the_answering_prompt_plus_the_draft(agent, model):
     assert review.endswith(f"END OF DRAFT ANSWER\n\n{llm_stub.REVIEW_INSTRUCTION}\nAssistant:")
 
 
-def test_a_corrected_review_replaces_the_draft(agent, model):
+def test_a_revised_review_replaces_the_draft(agent, model):
     _stub_executor(agent)
     model["queue"] = [_plan("ls")]
-    model["assess"] = [_answer("wrong"), _corrected("right")]
+    model["assess"] = [_answer("wrong"), _revised("right")]
     turn, _runner, _ = _turn(agent, budget=_reviewing())
     assert turn.reply == "right"
     assert agent.get_history()[-1]["content"].endswith("\nright")
@@ -792,14 +792,14 @@ def test_a_review_that_asks_for_more_with_no_round_left_keeps_the_draft(agent, m
 def test_the_final_answer_is_reviewed_and_more_cannot_start_a_round(agent, model):
     _stub_executor(agent)
     model["queue"] = [_plan("ls a"), _plan("ls b")]
-    model["assess"] = [_more("b"), _answer("final draft"), _corrected("final, corrected")]
+    model["assess"] = [_more("b"), _answer("final draft"), _revised("final, revised")]
     turn, _runner, _ = _turn(agent, budget=_reviewing(rounds=2))
-    assert turn.reply == "final, corrected"
+    assert turn.reply == "final, revised"
     assert model["assess_schemas"][-2:] == [llm_stub.ANSWER_SCHEMA, llm_stub.REVIEW_SCHEMA]
 
 
 @pytest.mark.parametrize(
-    "raw", ["not json", '{"status": "corrected"}', '{"status": "maybe"}', "[]"]
+    "raw", ["not json", '{"status": "revised"}', '{"status": "maybe"}', "[]"]
 )
 def test_an_unusable_review_keeps_the_draft(agent, model, raw):
     _stub_executor(agent)
@@ -896,3 +896,37 @@ def test_consecutive_refusals_end_at_the_wasted_bound(agent, model):
     assert len(model["prompts"]) == 3 and len(turn.rounds) == 3
     assert model["assess_schemas"] == [llm_stub.ANSWER_SCHEMA]
     assert turn.reply == "guess"
+
+
+@pytest.mark.parametrize(
+    "instruction, schema",
+    [
+        (llm_stub.ASSESS_INSTRUCTION, llm_stub.ASSESS_SCHEMA),
+        (llm_stub.ANSWER_INSTRUCTION, {"anyOf": [llm_stub.ANSWER_SCHEMA]}),
+        (llm_stub.REVIEW_INSTRUCTION, llm_stub.REVIEW_SCHEMA),
+    ],
+)
+def test_each_instruction_names_every_choice_of_its_schema(instruction, schema):
+    """The schema only masks tokens: a status the prompt never names gets no
+    probability from the model, and the masked decoding then picks between
+    words the model never considered.  Each instruction shows every form."""
+    for form in schema["anyOf"]:
+        status = form["properties"]["status"]["const"]
+        assert f'{{"status": "{status}"' in instruction
+        for key in form["required"]:
+            assert f'"{key}"' in instruction
+
+
+def test_no_status_starts_with_another_choice_or_a_judgment_word():
+    """'corrected' began with the token 'correct': the model's "the draft is
+    correct" was completed by the grammar into "corrected".  No status is a
+    prefix of a plain verdict word or of another status."""
+    statuses = [
+        f["properties"]["status"]["const"]
+        for s in (llm_stub.ASSESS_SCHEMA, llm_stub.REVIEW_SCHEMA)
+        for f in s["anyOf"]
+    ]
+    for word in ("correct", "right", "wrong", "true", "false", "error", "success"):
+        assert not any(s != word and s.startswith(word) for s in statuses)
+    for a in statuses:
+        assert not any(a != b and b.startswith(a) for b in statuses)
