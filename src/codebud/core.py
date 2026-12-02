@@ -190,6 +190,9 @@ class AgentCore:
     def begin_turn(self, message: str) -> None:
         """Start a turn: retrieve project context, record the request."""
         self.last_user_message = message
+        # The full-auto policy clears a soft deny whose target this request
+        # names (autopolicy.py).
+        self.safety.begin_turn(message)
         # Project context from the index, if the project has one (phase 9).
         self.last_context = retrieve(message, history=self._history) if self._rag else []
         # One fence tag for the whole turn: the context block then reads the
@@ -326,6 +329,15 @@ class AgentCore:
     def confirmation_reason(self, step: dict[str, Any]) -> str | None:
         """Why ``step`` needs a "y" in auto mode and `run` (None: it does not)."""
         return self.safety.confirmation_reason(step)
+
+    def soft_denial(self, step: dict[str, Any]) -> str | None:
+        """Why the full-auto policy stops ``step`` unless the user approves
+        it (None: it is not stopped, or not by a soft deny)."""
+        return self.safety.soft_denial(step)
+
+    def approve_step(self, step: dict[str, Any]) -> None:
+        """The user approved a soft-denied ``step`` for this turn."""
+        self.safety.approve(step)
 
     def is_harmless(self, step: dict[str, Any]) -> bool:
         """Whether ``step`` only reads (file_read, a harmless-list command):

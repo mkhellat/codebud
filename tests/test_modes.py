@@ -169,8 +169,18 @@ def test_core_shows_mode_refusal_instead_of_chatting(tmp_path, monkeypatch):
     assert agent.handle_user_message("run the tests") == refused
 
 
-def test_full_auto_still_enforces_the_allow_list():
+def test_full_auto_follows_the_full_auto_policy(tmp_path, monkeypatch):
+    """User decision 2026-12-02: full-auto runs anything the full-auto
+    policy (autopolicy.py) does not stop; the allow-list is for the other
+    modes. Deleting what existed before the session is stopped when the
+    step is about to run (the plan itself is not refused)."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "build").mkdir()
     engine = _safety("full-auto")
-    assert engine.validate_step({"tool": "command", "args": {"cmd": "rm -rf build"}}) is False
-    assert engine.validate_step({"tool": "command", "args": {"cmd": "find . -delete"}}) is False
+    rm = {"tool": "command", "args": {"cmd": "rm -rf build"}}
+    delete = {"tool": "command", "args": {"cmd": "find . -delete"}}
+    assert engine.validate_step(rm) is True and engine.may_execute(rm)[0] is False
+    assert engine.validate_step(delete) is True and engine.may_execute(delete)[0] is False
+    assert engine.may_execute({"tool": "command", "args": {"cmd": "du -sh ."}}) == (True, "")
+    assert engine.validate_step({"tool": "command", "args": {"cmd": "rm -rf /"}}) is False
     assert engine.may_execute(_CMD) == (True, "")

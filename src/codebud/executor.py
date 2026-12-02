@@ -92,17 +92,24 @@ class Executor:
                 return {"status": "step_refused", "error": unrecorded, "step": step}
 
             tool = self.tool_registry.get(tool_name)
+            # What the step could create: the full-auto policy lets the
+            # session delete what it made itself (autopolicy.py).
+            track = getattr(self.safety, "track_start", None)
+            seen = track(step) if track else None
 
             # Execute the tool
             try:
                 tool_result = tool.run(args)
             except Exception as e:
+                self._track_done(step, seen)
                 _safety.record_step("done", step, {"error": f"crashed: {e}"})
                 return {
                     "status": "step_error",
                     "error": f"Tool '{tool_name}' crashed: {e}",
                     "step": step,
                 }
+
+            self._track_done(step, seen)
 
             # Validate tool result structure
             if not self._validate_tool_result(tool_result):
@@ -142,6 +149,10 @@ class Executor:
     # ------------------------------------------------------------------
     # Internal helpers
     # ------------------------------------------------------------------
+
+    def _track_done(self, step: dict[str, Any], seen) -> None:
+        if seen is not None:
+            self.safety.track_done(step, seen)
 
     def _validate_tool_result(self, result: dict[str, Any]) -> bool:
         """
