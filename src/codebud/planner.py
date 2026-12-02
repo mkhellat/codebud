@@ -141,6 +141,7 @@ class LLMPlanner:
         history: list[dict[str, str]] | None = None,
         context_hits: list | None = None,
         observations: str = "",
+        context_tag: str | None = None,
     ) -> dict[str, Any]:
         """Ask the model for a plan or a reply: one round of the turn loop.
 
@@ -151,6 +152,8 @@ class LLMPlanner:
         (codebud.rag.context.retrieve), shown as reference material within
         a quarter of the context window. ``observations`` are this turn's
         step results so far (codebud.loop.format_observations).
+        ``context_tag`` fences the context; the same tag in every round of
+        a turn keeps the block's text, and so Ollama's prompt cache, stable.
         ``on_chunk`` is forwarded to the LLM backend to drive a live
         progress indicator.
 
@@ -166,6 +169,7 @@ class LLMPlanner:
             history=history,
             context_hits=context_hits,
             observations=observations,
+            context_tag=context_tag,
         )
         schema = round_schema(self.tool_registry.names())
         result = self._attempt(prompt, on_chunk=on_chunk, schema=schema)
@@ -275,6 +279,7 @@ User: "what does the -r flag of grep do?"
         history: list[dict[str, str]] | None = None,
         context_hits: list | None = None,
         observations: str = "",
+        context_tag: str | None = None,
     ) -> str:
         """Build the full planning prompt: tools, rules, examples, history,
         project context, this turn's observations and the request."""
@@ -297,7 +302,7 @@ User: "what does the -r flag of grep do?"
                 # Imported here: codebud.rag.context imports this module.
                 from codebud.rag.context import format_context
 
-                block = format_context(hits, context_budget)
+                block = format_context(hits, context_budget, tag=context_tag)
             return self._render_prompt(user_message, window, block, observations)
 
         prompt = render()
