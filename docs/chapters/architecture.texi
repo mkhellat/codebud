@@ -412,8 +412,10 @@ The engine also enforces the active @dfn{mode} (@file{src/codebud/modes.py}):
 @item @code{ask} @tab Default.  No extra restriction.
 @item @code{auto} @tab No extra restriction (chat skips the per-step prompts
 except for powerful commands).
-@item @code{full-auto} @tab No extra restriction (chat asks nothing; the
-allow-list and refused arguments still apply).
+@item @code{full-auto} @tab The full-auto policy (@file{src/codebud/autopolicy.py})
+replaces the allow-list and the built-in refused arguments: any program
+runs unless a rule stops it (@pxref{The Full-Auto Policy}).  A soft deny
+does not refuse the plan; it stops the step when it is about to run.
 @item @code{plan} @tab Plans may be made, but @code{Executor} refuses to run any step.
 @item @code{edit} @tab Only @code{file_read}, @code{file_write} and @code{patch}
 steps are valid; every @code{command} step is rejected.

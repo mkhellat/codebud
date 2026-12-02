@@ -17,6 +17,12 @@ How much is asked depends on the approval policy:
 - "full-auto"  nothing is asked (chat in full-auto mode, run --yes,
                plan --execute --yes)
 
+Whatever the policy, a step the full-auto policy stops with a soft deny
+(AgentCore.soft_denial, autopolicy.py) is asked about when ``ask_soft``:
+"Run it anyway? [y/N]" -- chat always, run only with -i. A "y" approves
+that step for this turn; otherwise the executor refuses it and the model
+sees why. Unattended runs never ask.
+
 The first step that fails stops the round; the model sees that in the
 next round of the turn (codebud/loop.py). RoundRunner is the turn loop's
 ``execute``: it shows each round's plan, asks for the first plan's review
@@ -78,7 +84,13 @@ def policy_for_mode(mode: str) -> str:
 
 
 def _may_change_files(agent, step: dict) -> bool:
-    return step.get("tool") in ("file_write", "patch") or agent.is_powerful(step)
+    if step.get("tool") in ("file_write", "patch") or agent.is_powerful(step):
+        return True
+    # full-auto runs programs on no list: any command that does not only
+    # read could change files.
+    full_auto = getattr(agent, "get_mode", lambda: "")() == "full-auto"
+    harmless = getattr(agent, "is_harmless", None)
+    return full_auto and step.get("tool") == "command" and not (harmless and harmless(step))
 
 
 def _ask(prompt: str) -> str | None:
@@ -98,12 +110,17 @@ def run_steps(
     later: bool = False,
     verbose: bool = False,
     full_output: bool = False,
+    ask_soft: bool | None = None,
 ) -> StepsOutcome:
     """Approve and execute ``steps`` in order under ``policy``.
 
     ``later``: these are a later round of a turn whose first plan the user
     approved; in ask mode its read-only steps run without asking.
+    ``ask_soft``: ask about a full-auto soft deny (default: unless the
+    policy is "full-auto", i.e. unattended).
     """
+    if ask_soft is None:
+        ask_soft = policy != "full-auto"
     if policy not in POLICIES:
         raise ValueError(f"unknown approval policy: {policy}")
     outcome = StepsOutcome()
@@ -154,6 +171,7 @@ def run_steps(
                     print_status("-- skipped")
                     continue
 
+        _approve_soft_denial(agent, step, ask_soft)
         result = agent.executor.execute_plan({"status": "ok", "plan": [step]})
         outcome.changed_files |= _may_change_files(agent, step)
         if result.get("status") != "ok":
@@ -181,6 +199,21 @@ def run_steps(
     return outcome
 
 
+def _approve_soft_denial(agent, step: dict, ask_soft: bool) -> None:
+    """Ask about a full-auto soft deny; a "y" approves the step. A step
+    left unapproved is refused by the executor, which records why."""
+    soft_denial = getattr(agent, "soft_denial", None)
+    reason = soft_denial(step) if soft_denial else None
+    if not reason:
+        return
+    if not ask_soft:
+        return  # the executor refuses it and says why
+    print_warning(reason)
+    answer = _ask("  Run it anyway? [y/N] ")
+    if answer is not None and answer.startswith("y"):
+        agent.approve_step(step)
+
+
 # What a review of the turn's first plan answers: "run", "skip", or
 # ("revise", note).
 Review = Callable[[dict[str, Any]], "str | tuple[str, str]"]
@@ -204,9 +237,11 @@ class RoundRunner:
         review: Review | None = None,
         verbose: bool = False,
         full_output: bool = False,
+        ask_soft: bool | None = None,
     ):
         self.agent = agent
         self.policy = policy
+        self.ask_soft = ask_soft
         self.review = review
         self.verbose = verbose
         self.full_output = full_output
@@ -236,6 +271,7 @@ class RoundRunner:
             later=not first,
             verbose=self.verbose,
             full_output=self.full_output,
+            ask_soft=self.ask_soft,
         )
         self.outcome.add(outcome)
         return RoundResult(records=outcome.records, stop=outcome.aborted)

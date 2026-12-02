@@ -92,6 +92,16 @@ a safety policy you can read and change.
   network unless declared, project-only writes, secrets and codebud's own
   files hidden, an allow-listed environment.
 
+  Full-auto mode follows the full-auto policy, modelled on Claude Code's
+  auto mode defaults, instead of the allow-list: any program runs (du,
+  compilers, make, python -c, find -exec) unless a rule stops it.
+  Deleting or overwriting files that existed before the session, force
+  pushes, sudo, undeclared package installs, credential stores,
+  persistence, killing processes and listening on all interfaces are
+  stopped unless the request names the target or, in chat, you approve
+  the step; sending secrets or files from outside the project over the
+  network never runs.  The other modes keep the allow-list.
+
   Steps run without a shell.  A plan that uses a pipe, redirection,
   && or ; is refused with that reason, instead of the operator being
   passed to the program as text.

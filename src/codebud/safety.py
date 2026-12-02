@@ -7,6 +7,8 @@ steps before execution. It enforces:
 - the harmless and powerful command lists (whole-word matching)
 - arguments that are always refused (find -exec/-delete, python -c, ...)
 - the active agent mode (see codebud/modes.py)
+- in full-auto mode, the full-auto policy (codebud/autopolicy.py) in
+  place of the allow-lists: any program runs unless a rule stops it
 
 It also reports which commands are powerful (they need confirmation in
 auto mode and in `codebud run`). Trusted sequences are loaded and shown to
@@ -30,7 +32,7 @@ import re
 import shlex
 from typing import Any
 
-from . import forensic, privacy
+from . import autopolicy, forensic, privacy
 from .modes import DEFAULT_MODE, step_allowed
 
 # The policy in effect -- yours, adjusted by the project's -- comes from
@@ -634,6 +636,17 @@ class SafetyEngine:
 
     def __init__(self):
         self.reload()
+        # What the full-auto policy remembers in this session (created
+        # paths, the turn's request, approvals): in memory only.
+        self._auto = autopolicy.Session()
+
+    @property
+    def auto(self) -> "autopolicy.Session":
+        """The session's full-auto policy state (made on first use)."""
+        session = self.__dict__.get("_auto")
+        if session is None:
+            session = self._auto = autopolicy.Session()
+        return session
 
     def reload(self) -> None:
         """(Re)read the policy files, e.g. after a profile switch."""
@@ -650,15 +663,21 @@ class SafetyEngine:
     # ------------------------------------------------------------------
 
     def validate_step(self, step: dict[str, Any]) -> bool:
-        """Return whether ``step`` may run (see refusal_reason())."""
-        return self.refusal_reason(step) is None
+        """Return whether ``step`` may be planned (see refusal_reason()).
 
-    def refusal_reason(self, step: dict[str, Any]) -> str | None:
+        A full-auto soft deny does not refuse a plan: the step is stopped
+        when it is about to run, where the user can still approve it."""
+        return self.refusal_reason(step, soft=False) is None
+
+    def refusal_reason(self, step: dict[str, Any], *, soft: bool = True) -> str | None:
         """Return why ``step`` is refused, or None if it may run.
 
         Checks the agent mode, then, for commands, that the command parses,
         uses no always-refused argument and starts with an allow-list entry.
-        (Whether the tool exists is the tool registry's business.)
+        In full-auto mode the full-auto policy replaces the allow-list and
+        the argument refusals (_full_auto_refusal); ``soft`` False leaves
+        out its soft denies. (Whether the tool exists is the tool
+        registry's business.)
         """
         tool = step.get("tool")
         if not step_allowed(self.mode, step):
@@ -669,6 +688,8 @@ class SafetyEngine:
         if tool == "command" and step.get("args", {}).get("network"):
             if privacy.level() == "locked":
                 return "steps that need the network are not allowed at privacy level locked"
+        if self.mode == "full-auto":
+            return self._full_auto_refusal(step, soft=soft)
         if tool == "command":
             reason = self._command_refusal(step.get("args", {}).get("cmd", ""))
         elif tool in ("file_read", "file_write", "patch"):
@@ -676,6 +697,38 @@ class SafetyEngine:
         else:
             reason = None
         return reason or _registered(_STEP_CHECKS, step)
+
+    def soft_denial(self, step: dict[str, Any]) -> str | None:
+        """In full-auto mode, why ``step`` is stopped by a soft deny that
+        neither the request nor an approval cleared (the user may still
+        approve it); None otherwise, and in every other mode."""
+        if self.mode != "full-auto" or self.refusal_reason(step, soft=False):
+            return None
+        verdict = self.auto.blocking(step)
+        return verdict.message() if verdict else None
+
+    def approve(self, step: dict[str, Any]) -> None:
+        """The user approved ``step`` for this turn (full-auto soft deny)."""
+        self.auto.approve(step)
+
+    def begin_turn(self, request: str) -> None:
+        """A new user request: what a soft deny's target must be named in."""
+        self.auto.begin_turn(request)
+
+    def track_start(self, step: dict[str, Any]):
+        """Before a step runs (Executor): note what it could create."""
+        try:
+            return self.auto.track_start(step)
+        except Exception:  # noqa: BLE001 - tracking never stops a step
+            logger.debug("full-auto tracking failed", exc_info=True)
+            return {}
+
+    def track_done(self, step: dict[str, Any], seen) -> None:
+        """After a step ran (Executor): remember the paths it created."""
+        try:
+            self.auto.track_done(step, seen)
+        except Exception:  # noqa: BLE001
+            logger.debug("full-auto tracking failed", exc_info=True)
 
     def is_powerful(self, step: dict[str, Any]) -> bool:
         """Return whether ``step`` is a command on the powerful list.
@@ -788,6 +841,69 @@ class SafetyEngine:
         if added:
             return f"{shown} {added} is never allowed (refused_arguments.json)"
         return None
+
+    def _full_auto_refusal(self, step: dict[str, Any], *, soft: bool) -> str | None:
+        """Why ``step`` may not run in full-auto mode, or None.
+
+        What stays from the other modes: no shell syntax, catastrophic
+        commands, the user's refused_arguments.json, the forensic rules,
+        confine.py for the file tools and the registered checks. The
+        allow-list and the built-in argument refusals give way to the
+        full-auto policy (autopolicy.py): a hard deny always refuses, a
+        soft deny (``soft``) unless the request named its target or the
+        user approved the step.
+        """
+        tool = step.get("tool")
+        args = step.get("args", {}) or {}
+        if tool == "command":
+            reason = self._full_auto_command_refusal(str(args.get("cmd", "")))
+        elif tool in ("file_read", "file_write", "patch"):
+            reason = _file_refusal(tool, args)
+        else:
+            reason = None
+        if reason:
+            return reason
+        try:
+            verdict = self.auto.blocking(step, soft=False)
+        except Exception as exc:  # noqa: BLE001 - a broken check refuses
+            return f"the full-auto policy failed ({type(exc).__name__}: {exc})"
+        if verdict:
+            return verdict.message()
+        registered = _registered(_STEP_CHECKS, step)
+        if registered or not soft:
+            return registered
+        try:
+            verdict = self.auto.blocking(step)
+        except Exception as exc:  # noqa: BLE001
+            return f"the full-auto policy failed ({type(exc).__name__}: {exc})"
+        return verdict.message() if verdict else None
+
+    def _full_auto_command_refusal(self, cmd: str) -> str | None:
+        """The refusals that stay in full-auto for a command (see
+        _full_auto_refusal); the rest is the full-auto policy's."""
+        if not cmd.strip():
+            return "the command is empty"
+        words = _split(cmd)
+        if not words:
+            return "the command could not be parsed"
+        catastrophic = catastrophic_reason(cmd)
+        if catastrophic:
+            return f"{catastrophic} (refused in every mode)"
+        refused = getattr(self, "refused", {})
+        ruled = {*forensic.PROGRAMS, *(_program_name(name) for name in refused)}
+        for start in range(len(words)):
+            shown = words[start].rsplit("/", 1)[-1]
+            program = _program_name(words[start])
+            if program not in ruled:
+                continue
+            args = words[start + 1 :]
+            evidence = forensic.argument_refusal(program, args)
+            if evidence:
+                return f"{shown} refused: {evidence}"
+            added = refused_option(args, {*refused.get(program, ()), *refused.get(shown, ())})
+            if added:
+                return f"{shown} {added} is never allowed (refused_arguments.json)"
+        return shell_syntax_reason(cmd)
 
     def _command_refusal(self, cmd: str) -> str | None:
         """
