@@ -275,6 +275,13 @@ codebud run -m qwen2.5-coder:7b-instruct-q4_K_M "your request"
 @strong{Note:} @option{--model} must come @emph{after} the subcommand
 name, not before (@pxref{Global Options}).
 
+@item --effort
+How much work one request may take: @samp{low} (the default),
+@samp{medium} or @samp{high}; same as @env{CODEBUD_EFFORT}
+(@pxref{Effort Levels}).  Accepted by @command{run}, @command{plan} and
+@command{chat}; @command{plan} without @option{--execute} only plans, so
+it is not affected.
+
 @item --no-rag
 Plan without project context from the index, as if @env{CODEBUD_RAG} were
 @samp{0} (@pxref{The index Subcommand}).
@@ -449,6 +456,9 @@ never sent to the model:
 @item @code{/undo} @tab Remove the last user+assistant turn pair.
 @item @code{/mode} @tab Show the agent mode, or @code{/mode @var{name}} to
 switch (@pxref{Agent Modes}).
+@item @code{/effort} @tab Show the effort level, or
+@code{/effort low|medium|high} to switch for the following requests
+(@pxref{Effort Levels}).
 @item @code{/save} @tab Save the session now; @code{/save @var{name}} also
 gives it a name to resume by (@pxref{Saved Sessions}).
 @item @code{/compact} @tab Replace older turns with a short model-written
@@ -520,6 +530,40 @@ Restrictions are enforced by the safety engine and again just before each
 step runs, so switching to a stricter mode also stops a plan made earlier
 (@pxref{SafetyEngine}).  The mode is saved with the session and restored
 by @option{--resume}; an explicit @option{--mode} takes precedence.
+
+@anchor{Effort Levels}
+@subheading Effort levels
+@cindex effort
+@cindex review pass
+
+The @dfn{effort level} says how much work one request may take.  It is a
+resource budget and nothing else: it never changes what the model is told
+to do.  Set it with @option{--effort} (on @command{run}, @command{plan}
+and @command{chat}), @code{/effort @var{level}} in a chat, the
+@env{CODEBUD_EFFORT} variable or @code{effort} in @file{config.toml}
+(@pxref{Configuration}); the flag wins over the variable, which wins over
+the files.  An invalid value is warned about once and means @samp{low}.
+
+@multitable @columnfractions .14 .14 .22 .14 .36
+@headitem Level @tab Rounds @tab Step output (share of @env{CODEBUD_NUM_CTX}) @tab Review @tab Use
+@item @code{low} @tab 3 @tab 30% @tab no @tab The default: quick answers.
+@item @code{medium} @tab 5 @tab 40% @tab yes @tab More steps, bigger outputs, a checked answer.
+@item @code{high} @tab 8 @tab 50% @tab yes @tab The most the context window allows.
+@end multitable
+
+The @dfn{review pass} runs once an answer exists: one more model call
+sees the same material as the answering call (the identity facts, the
+history, the observations, the request) plus the draft answer, and
+either confirms it, gives a corrected answer that replaces it, or says
+what is still missing.  If something is missing and a round is left,
+another round runs with that note and the new answer is reviewed again;
+otherwise the draft stands, and so it does when the review gives no
+usable output.  The chat shows it as @samp{reviewing the answer}.  A
+reply the model gives instead of a plan is not reviewed.
+
+The chat's toolbar shows the level next to the mode.  The level is saved
+with the session and restored by @option{--resume}; an explicit
+@option{--effort} takes precedence.
 
 @anchor{Saved Sessions}
 @subheading Saved sessions

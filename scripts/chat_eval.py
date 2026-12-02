@@ -27,7 +27,9 @@ The model samples, so one run cannot tell two code versions apart (the
 same scenario scored 12/13 and 9/13).  Runs therefore use temperature 0
 and seed 42 by default (--temperature, --seed; sent to codebud as
 CODEBUD_TEMPERATURE and CODEBUD_SEED), and --repeat N plays the scenario
-N times, each in a fresh process and a fresh fixture.
+N times, each in a fresh process and a fresh fixture.  --effort (low,
+medium or high; default low) sets the turn budget (CODEBUD_EFFORT); the
+records and the summary line name it.
 
 With a proxy in the environment, local Ollama needs
 NO_PROXY=127.0.0.1,localhost.  A run takes several minutes per model on a
@@ -225,15 +227,23 @@ def _failed_record(model: str, number: int, turn: dict, status: str, seconds: in
 
 
 def _child_main(
-    model: str, scenario: dict, tmp: str, turn_runner, conn, temperature=None, seed=None
+    model: str,
+    scenario: dict,
+    tmp: str,
+    turn_runner,
+    conn,
+    temperature=None,
+    seed=None,
+    effort="low",
 ) -> None:
     """Child process: play every turn for one model inside the temporary
     directory TMP, sending {"ready": True} and then one record per finished
     turn through CONN.  TURN_RUNNER(agent, request) replaces play_turn (and
     the agent is None) when given: a test hook.  TEMPERATURE and SEED, when
     not None, are set as CODEBUD_TEMPERATURE and CODEBUD_SEED before the
-    agent is created."""
+    agent is created.  EFFORT is set as CODEBUD_EFFORT."""
     os.environ["OLLAMA_MODEL"] = model
+    os.environ["CODEBUD_EFFORT"] = effort
     for name, value in (("CODEBUD_TEMPERATURE", temperature), ("CODEBUD_SEED", seed)):
         if value is not None:
             os.environ[name] = str(value)
@@ -296,19 +306,21 @@ def run_model(
     temperature: float | None = None,
     seed: int | None = None,
     run: int = 1,
+    effort: str = "low",
 ) -> list[dict]:
     """Play every turn for one model in a child process; return one record
     per turn.  A turn that takes longer than TURN_TIMEOUT seconds is
     abandoned (child terminated) and recorded with status "timeout"; the
     later turns depend on it, so they are recorded as "skipped".  PROGRESS,
     if given, is called with each record as it arrives.  Every record carries
-    "run" (RUN, the index of this repetition).  TEMPERATURE and SEED go to
-    the child (see _child_main)."""
+    "run" (RUN, the index of this repetition) and "effort".  TEMPERATURE,
+    SEED and EFFORT go to the child (see _child_main)."""
     turns = scenario["turns"]
     records: list[dict] = []
 
     def add(record: dict) -> None:
         record["run"] = run
+        record["effort"] = effort
         records.append(record)
         if progress is not None:
             progress(record)
@@ -318,7 +330,7 @@ def run_model(
         parent_conn, child_conn = ctx.Pipe(duplex=False)
         proc = ctx.Process(
             target=_child_main,
-            args=(model, scenario, tmp, turn_runner, child_conn, temperature, seed),
+            args=(model, scenario, tmp, turn_runner, child_conn, temperature, seed, effort),
             daemon=True,
         )
         proc.start()
@@ -384,6 +396,12 @@ def build_parser() -> argparse.ArgumentParser:
         help=f"sampling seed sent to the model (default: {DEFAULT_SEED})",
     )
     parser.add_argument(
+        "--effort",
+        choices=("low", "medium", "high"),
+        default="low",
+        help="turn budget: rounds, step output share, review pass (default: low)",
+    )
+    parser.add_argument(
         "--repeat",
         type=int,
         default=1,
@@ -415,6 +433,7 @@ def summarize(model: str, runs: list[list[dict]]) -> str:
     """One summary line for MODEL from its RUNS (one record list each)."""
     scores = [score(records) for records in runs]
     seconds = sum(r["seconds"] for records in runs for r in records)
+    efforts = sorted({r["effort"] for records in runs for r in records if "effort" in r})
     timeouts = sum(r["status"] == "timeout" for records in runs for r in records)
     if len(runs) == 1:
         line = f"{model}: {scores[0][0]}/{scores[0][1]} checks passed, {seconds} s"
@@ -427,6 +446,8 @@ def summarize(model: str, runs: list[list[dict]]) -> str:
         )
     if timeouts:
         line += f", {timeouts} turn{'s' if timeouts != 1 else ''} timed out"
+    if efforts:
+        line += f", effort {' and '.join(efforts)}"
     return line
 
 
@@ -448,6 +469,7 @@ def main(argv: list[str] | None = None) -> int:
                 temperature=args.temperature,
                 seed=args.seed,
                 run=run,
+                effort=args.effort,
             )
             runs.append(records)
             for rec in records:

@@ -99,6 +99,10 @@ def main():
         sys.exit(2)
     if args.privacy:
         settings.set_value("CODEBUD_PRIVACY", args.privacy, "--privacy")
+    if getattr(args, "effort", None):
+        from codebud import effort
+
+        effort.set_level(args.effort, "--effort")
     if args.subcommand in ("run", "plan", "chat"):
         common.announce_profile()
         common.announce_privacy()

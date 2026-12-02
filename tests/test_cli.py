@@ -1871,3 +1871,61 @@ class TestChatProfile(_ChatHarness):
         assert profiles.active().name == "unattended"
         out = capsys.readouterr().out
         assert "* unattended" in out and "full-auto, privacy trusted" in out
+
+
+class TestChatEffort(_ChatHarness):
+    """/effort, the toolbar's level, and the level in the session file."""
+
+    def test_effort_command_shows_current_and_choices(self, monkeypatch, capsys):
+        self._run_chat(monkeypatch, ["/effort"])
+        err = capsys.readouterr().err
+        assert "Effort: low" in err and "3 rounds, no review" in err
+        assert "low, medium, high" in err
+
+    def test_effort_command_switches_for_the_following_turns(self, monkeypatch, capsys):
+        from codebud import effort
+
+        self._run_chat(monkeypatch, ["/effort high"])
+        assert effort.level() == "high"
+        assert effort.budget().rounds == 8
+        assert "Effort: high" in capsys.readouterr().err
+
+    def test_unknown_effort_is_rejected(self, monkeypatch, capsys):
+        from codebud import effort
+
+        self._run_chat(monkeypatch, ["/effort extreme"])
+        assert effort.level() == "low"
+        assert "Unknown effort level 'extreme'" in capsys.readouterr().err
+
+    def test_effort_flag_sets_the_initial_level(self, monkeypatch, capsys):
+        from codebud import effort
+
+        self._run_chat(monkeypatch, [], extra_argv=["--effort", "medium"])
+        assert effort.level() == "medium"
+        assert "effort: medium" in capsys.readouterr().err
+
+    def test_effort_is_saved_and_restored_on_resume(self, monkeypatch):
+        from codebud import effort
+
+        monkeypatch.setattr("codebud.llm_stub.list_models", lambda: ["fake-model"])
+        self._run_chat(monkeypatch, ["/effort medium", "one", "n"])
+        saved = self._saved_sessions()[0]
+        assert saved["effort"] == "medium"
+
+        monkeypatch.delenv("CODEBUD_EFFORT")
+        assert effort.level() == "low"
+        self._run_chat(monkeypatch, [], extra_argv=["--resume", saved["id"]])
+        assert effort.level() == "medium"
+
+    def test_an_explicit_flag_wins_over_the_session_on_resume(self, monkeypatch):
+        from codebud import effort
+
+        monkeypatch.setattr("codebud.llm_stub.list_models", lambda: ["fake-model"])
+        self._run_chat(monkeypatch, ["/effort medium", "one", "n"])
+        saved = self._saved_sessions()[0]
+        self._run_chat(monkeypatch, [], extra_argv=["--resume", saved["id"], "--effort", "high"])
+        assert effort.level() == "high"
+
+    def test_a_changed_level_alone_is_saved(self, monkeypatch):
+        self._run_chat(monkeypatch, ["one", "n", "/effort high"])
+        assert self._saved_sessions()[0]["effort"] == "high"

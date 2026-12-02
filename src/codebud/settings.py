@@ -68,6 +68,8 @@ SETTINGS = [
     # Repeatable runs (scripts/chat_eval.py); unset sends nothing.
     Setting("temperature", "CODEBUD_TEMPERATURE", None, float),
     Setting("seed", "CODEBUD_SEED", None, int),
+    # Budget of a turn: low, medium or high (codebud/effort.py).
+    Setting("effort", "CODEBUD_EFFORT", "low", str),
     Setting("openai_api_key", "OPENAI_API_KEY", None, str, egress=True, secret=True),
     Setting(
         "openai_model",

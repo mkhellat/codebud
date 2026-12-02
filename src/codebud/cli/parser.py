@@ -6,6 +6,7 @@ The command-line grammar: every subcommand and option.
 
 import argparse
 
+from codebud.effort import LEVELS
 from codebud.modes import MODES
 
 KNOWN_SUBCOMMANDS = {
@@ -69,6 +70,13 @@ def build_parser() -> argparse.ArgumentParser:
         "-m",
         default=None,
         help="Override OLLAMA_MODEL for this invocation (must already be downloaded).",
+    )
+    model_parent.add_argument(
+        "--effort",
+        choices=LEVELS,
+        default=None,
+        help="How much work one request may take: rounds, step output, a review of the "
+        "answer (default: low; same as CODEBUD_EFFORT).",
     )
     model_parent.add_argument(
         "--no-rag",

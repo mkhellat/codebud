@@ -12,7 +12,7 @@ import sys
 from dataclasses import dataclass
 from typing import Any
 
-from codebud import crypto
+from codebud import crypto, effort
 from codebud.cli import chat_input, common
 from codebud.cli.admin import apply_retention, cmd_index
 from codebud.cli.display import (
@@ -75,7 +75,7 @@ class _ChatCheckpoint:
     def __init__(self, agent, session=None):
         self.agent = agent
         self.session = session
-        self._saved = (list(session.history), session.mode) if session else ([], None)
+        self._saved = (list(session.history), session.mode, session.effort) if session else None
 
     @property
     def ref(self) -> str:
@@ -88,7 +88,8 @@ class _ChatCheckpoint:
 
         history = self.agent.get_history()
         mode = self.agent.get_mode()
-        if (history, mode) == self._saved and not force:
+        level = effort.level()
+        if (history, mode, level) == self._saved and not force:
             return
         if self.session is None:
             if not history and not force:
@@ -102,8 +103,9 @@ class _ChatCheckpoint:
             mode=mode,
             privacy=privacy.level(),
             profile=profiles.active().name,
+            effort=level,
         )
-        self._saved = (history, mode)
+        self._saved = (history, mode, level)
 
     def close(self) -> None:
         if self.session is not None:
@@ -186,6 +188,23 @@ def _slash_mode(state: ChatState, rest: str) -> None:
         return
     _ok, msg = state.agent.set_mode(rest)
     print_status(f"{msg}\n")
+
+
+def _slash_effort(state: ChatState, rest: str) -> None:
+    if rest:
+        wanted = rest.lower()
+        if wanted not in effort.LEVELS:
+            print_status(
+                f"Unknown effort level '{wanted}'. Choose one of: {', '.join(effort.LEVELS)}.\n"
+            )
+            return
+        effort.set_level(wanted, "/effort")
+    budget = effort.budget()
+    print_status(
+        f"Effort: {effort.level()}  ({budget.rounds} rounds, "
+        f"{'with' if budget.review else 'no'} review; "
+        f"choose with /effort <name>: {', '.join(effort.LEVELS)})\n"
+    )
 
 
 def _slash_privacy(state: ChatState, rest: str) -> None:
@@ -406,6 +425,7 @@ SLASH_HANDLERS = {
     "/compact": _slash_compact,
     "/save": _slash_save,
     "/mode": _slash_mode,
+    "/effort": _slash_effort,
     "/privacy": _slash_privacy,
     "/profile": _slash_profile,
     "/rag": _slash_rag,
@@ -543,9 +563,11 @@ def cmd_chat(args):
         agent.set_mode(resumed.mode)  # unless --profile chose the mode
     if args.mode:
         agent.set_mode(args.mode)  # an explicit --mode wins over the session's
+    if resumed is not None and resumed.effort in effort.LEVELS and not args.effort:
+        effort.set_level(resumed.effort, "resumed session")  # --effort wins
     print(
         f"Codebud chat  |  model: {agent.get_model() or '(not set)'}  |  "
-        f"mode: {agent.get_mode()}  |  /help for commands\n",
+        f"mode: {agent.get_mode()}  |  effort: {effort.level()}  |  /help for commands\n",
         file=sys.stderr,
     )
 
