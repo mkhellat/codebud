@@ -49,6 +49,10 @@ a safety policy you can read and change.
   conversation history records each round's steps and outcomes, never
   their output, so later requests can refer to what happened.
 
+  The final answer says what is missing only when something is: the
+  instruction no longer asks for a gap on every answer, which made
+  models add a filler one that sometimes contradicted the answer.
+
   When an output is cut for the model, it is told how much is shown of
   how many characters; a file read also states the file's size and lines.
 
