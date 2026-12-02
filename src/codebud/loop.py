@@ -65,7 +65,19 @@ from typing import Any
 from . import redact
 from .llm_stub import num_ctx
 
-_SUMMARY_LIMIT = 80
+# Control characters in a step's target, written as they are in the
+# plan's JSON: a summary stays one line (nothing in a target can start a
+# new line of the prompt), and stays exact.  It was shortened to 80
+# characters with its whitespace squeezed, and a small model copied the
+# shortened text into its next plan: a command cut inside a quote
+# ("could not be parsed") or with its \n turned into a space (traced
+# 2026-12-02).
+_ONE_LINE = str.maketrans({"\n": "\\n", "\r": "\\r", "\t": "\\t"})
+
+
+def _exact(text: Any) -> str:
+    """``text`` on one line, every character kept."""
+    return str(text).translate(_ONE_LINE)
 
 # Planner statuses for a plan that was not run, and how the history
 # names them.
@@ -95,10 +107,7 @@ def step_summary(step: dict[str, Any]) -> str:
         target = args.get("query", "")
     else:
         target = ""
-    target = " ".join(str(target).split())  # one line
-    if len(target) > _SUMMARY_LIMIT:
-        target = target[: _SUMMARY_LIMIT - 3] + "..."
-    return f"{tool}({target})"
+    return f"{tool}({_exact(target)})"
 
 
 # ---------------------------------------------------------------------------
@@ -284,9 +293,7 @@ def _split_note(step: dict[str, Any], number: int) -> str:
     if not isinstance(seq, dict) or seq.get("part") != 1:
         return ""
     last = number + int(seq.get("parts", 1)) - 1
-    cmd = " ".join(str(seq.get("cmd", "")).split())
-    if len(cmd) > _SUMMARY_LIMIT:
-        cmd = cmd[: _SUMMARY_LIMIT - 3] + "..."
+    cmd = _exact(seq.get("cmd", ""))
     return (
         f"  (steps {number}-{last} are the planned command `{cmd}`, run as separate "
         "steps: after && only if the step before succeeded, after ; regardless)"
