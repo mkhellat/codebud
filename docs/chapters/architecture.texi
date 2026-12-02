@@ -353,15 +353,18 @@ which lists each tool name, its description, and its @code{usage_hint}.
 which lists the harmless and powerful commands and the trusted sequences.
 
 @item
-@strong{Response format} --- the exact JSON schema expected (a plan, a
-reply, or @code{plan_error}; only the first round offers @code{plan_error},
-since a later round can reply with whatever cannot be done), and that after a plan's steps run their
+@strong{Response format} --- the exact JSON schema expected: a plan or a
+reply, also for a request that cannot be done.  No round offers
+@code{plan_error}: it let a small model give up on a plan it could
+write, and its first token is the model's own word for a plan
+(@samp{plan}, 0.60 on a traced 3B call), so the masked decoding turned
+the start of a plan into a refusal.  After a plan's steps run their
 results appear under @samp{OBSERVATIONS} and the model responds again.
 
 @item
 @strong{Few-shot examples} --- worked examples of the format: a command,
 running tests, writing a file, a multi-step read-and-patch task, a
-@code{plan_error} for unsupported requests, and a direct reply.
+reply that says what cannot be done, and a direct reply.
 @end enumerate
 
 The planner prompt is used for planning only: the assessment after a round
