@@ -1300,8 +1300,9 @@ Plan (3 steps)
 
 Each step shows its number, the tool and the model's description of it,
 and under that what it really acts on, taken from its arguments: the
-resolved file path (with @samp{->} when a symlink leads elsewhere), the
-command line (@samp{[network]} when it asked for the network), the
+resolved file path (with @samp{->} when a symlink leads elsewhere; for a
+@code{file_read} glob pattern, @samp{@var{pattern} -> @var{N} matches:}
+and the files it reads), the command line (@samp{[network]} when it asked for the network), the
 search query.  Read that second line: the description is only the
 model's account of the step, and text in your project can try to make
 it misleading.  When a @code{patch} step runs, its whole diff is shown
