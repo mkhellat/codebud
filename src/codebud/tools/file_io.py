@@ -107,5 +107,16 @@ class FileReadTool:
             note = f"file size: {size:,} bytes, {lines:,} lines"
             return {"stdout": content, "stderr": "", "returncode": 0, "note": note}
 
+        # The file is opened through a descriptor (confine.py), so the
+        # error names that number, not the file: name the step's path.
+        except IsADirectoryError:
+            return {"stdout": "", "stderr": f"{path} is a directory", "returncode": 1}
+        except OSError as e:
+            reason = e.strerror or str(e)
+            return {
+                "stdout": "",
+                "stderr": f"FileReadTool error: {path}: {reason}",
+                "returncode": 1,
+            }
         except Exception as e:
-            return {"stdout": "", "stderr": f"FileReadTool error: {e}", "returncode": 1}
+            return {"stdout": "", "stderr": f"FileReadTool error: {path}: {e}", "returncode": 1}
