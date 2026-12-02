@@ -323,3 +323,228 @@ def test_run_steps_shows_asks_about_and_runs_the_same_expansion(tree, monkeypatc
     outcome = run_steps(Agent(), [cmd("rm *.log")], "full-auto", ask_soft=True)
     assert outcome.records[0]["status"] == "ok" and ran == ["rm a.log"]
     assert "rm *.log  ->  rm a.log" in capsys.readouterr().err
+
+
+# --- file_read: a pattern reads every file it matches ----------------------------------
+
+
+def read(path, **extra):
+    return {
+        "id": "step_1",
+        "description": "d",
+        "tool": "file_read",
+        "args": {"path": path, **extra},
+    }
+
+
+def _real_executor(engine):
+    from codebud.tools.file_io import FileReadTool
+
+    class Registry:
+        def get(self, name):
+            return FileReadTool()
+
+    class Memory:
+        def add_snapshot(self, step, result):
+            pass
+
+    return Executor(Registry(), object(), Memory(), safety=engine)
+
+
+@pytest.fixture
+def notes(tree):
+    (tree / "abdul" / "notes.txt").write_text("call the landlord\n")
+    (tree / "abdul" / "todo.md").write_text("- buy milk")
+    (tree / "abdul" / "sub").mkdir()
+    (tree / "abdul" / ".private").write_text("dot\n")
+    return tree
+
+
+def test_file_read_pattern_reads_every_match(notes):
+    from codebud.tools.file_io import FileReadTool
+
+    result = FileReadTool().run({"path": "abdul/*"})
+    assert result["returncode"] == 0
+    assert result["stdout"] == (
+        "==> abdul/notes.txt <==\ncall the landlord\n\n"
+        "==> abdul/sub <==\n(a directory: skipped)\n\n"
+        "==> abdul/todo.md <==\n- buy milk\n"
+    )  # sorted, the dotfile not matched, the directory skipped
+    assert result["note"] == (
+        "2 files: abdul/notes.txt (18 bytes), abdul/todo.md (10 bytes); 1 directory skipped"
+    )
+
+
+def test_file_read_pattern_without_match_is_not_found(notes):
+    from codebud.tools.file_io import FileReadTool
+
+    assert FileReadTool().run({"path": "zz/*"}) == {
+        "stdout": "",
+        "stderr": "File not found: zz/*",
+        "returncode": 1,
+    }
+    assert globbing.expand_step(read("zz/*")) == read("zz/*")
+
+
+def test_file_read_only_directories_matched_is_a_failure(notes):
+    from codebud.tools.file_io import FileReadTool
+
+    result = FileReadTool().run({"path": "abdul/s*"})
+    assert result["returncode"] == 1 and "(a directory: skipped)" in result["stdout"]
+
+
+def test_file_read_literal_name_with_glob_characters_is_read_as_named(tree):
+    from codebud.tools.file_io import FileReadTool
+
+    (tree / "a*").write_text("star\n")
+    (tree / "ab").write_text("other\n")
+    result = FileReadTool().run({"path": "a*"})
+    assert result["stdout"] == "star\n" and result["note"].startswith("file size")
+    assert globbing.expand_step(read("a*")) == read("a*")
+
+
+def test_file_read_expansion_on_the_step(notes):
+    step = globbing.expand_step(read("abdul/*"))
+    assert step["args"] == {
+        "path": "abdul/*",
+        "paths": ["abdul/notes.txt", "abdul/sub", "abdul/todo.md"],
+    }
+    assert step["expanded_from"] == "abdul/*"
+    assert globbing.expand_step(step) is step  # expanded once
+    assert globbing.read_paths(step) == step["args"]["paths"]
+    assert globbing.read_paths(read("x")) == ["x"]
+
+
+def test_file_read_planned_paths_are_not_an_expansion(notes):
+    """A "paths" the model wrote is dropped: only an expansion sets it."""
+    step = globbing.expand_step(read("abdul/notes.txt", paths=["/etc/passwd"]))
+    assert step["args"] == {"path": "abdul/notes.txt"} and "expanded_from" not in step
+
+
+def test_file_read_pattern_is_capped(notes, monkeypatch):
+    monkeypatch.setattr(globbing, "MAX_WORDS", 2)
+    with pytest.raises(globbing.GlobError, match="more than 2 files"):
+        globbing.expand_step(read("abdul/*"))
+    ok, reason = SafetyEngine().may_execute(read("abdul/*"))
+    assert not ok and "more than 2 files" in reason
+
+
+def test_file_read_display_shows_pattern_and_matches(notes):
+    from codebud.cli.display import step_target
+
+    step = globbing.expand_step(read("abdul/*.*"))
+    assert step_target(step) == "abdul/*.*  ->  2 matches: abdul/notes.txt, abdul/todo.md"
+
+
+@pytest.fixture
+def home(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    (home / ".ssh").mkdir(parents=True)
+    (home / ".ssh" / "id_ed25519").write_text("KEY")
+    (home / ".netrc").write_text("machine x password y")
+    (home / ".profile").write_text("export A=1")
+    monkeypatch.setenv("HOME", str(home))
+    return home
+
+
+def test_file_read_pattern_never_lists_a_hidden_directory(tree, home):
+    from codebud.tools.file_io import FileReadTool
+
+    assert globbing.read_matches(f"{home}/.ssh/*") is None
+    assert globbing.read_matches("~/.ssh/*") is None
+    result = FileReadTool().run({"path": f"{home}/.ssh/*"})
+    assert result["returncode"] == 1 and "file_read refused" in result["stderr"]
+    assert "KEY" not in result["stdout"]
+    ok, reason = SafetyEngine().may_execute(read("~/.ssh/*"))
+    assert not ok and ".ssh" in reason
+
+
+def test_file_read_confines_every_match(tree, home):
+    """Run on its own, the tool refuses a secret match under its header
+    and reads the others."""
+    from codebud.tools.file_io import FileReadTool
+
+    result = FileReadTool().run({"path": f"{home}/.*"})
+    assert result["returncode"] == 0
+    assert f"==> {home}/.netrc <==\nfile_read refused" in result["stdout"]
+    assert f"==> {home}/.profile <==\nexport A=1\n" in result["stdout"]
+    assert "password" not in result["stdout"] and "KEY" not in result["stdout"]
+    assert "1 file:" in result["note"] and "not read" in result["note"]
+
+
+@pytest.mark.parametrize("mode", ["ask", "auto", "full-auto"])
+def test_a_pattern_reaching_a_secret_file_is_refused_like_the_literal(tree, home, mode):
+    engine = SafetyEngine()
+    engine.mode = mode
+    engine.begin_turn("read my dotfiles")
+    assert not engine.may_execute(read(f"{home}/.netrc"))[0]
+    ok, reason = engine.may_execute(read(f"{home}/.n*"))
+    assert not ok and ".netrc" in reason
+    result = _real_executor(engine).execute_plan({"plan": [read("~/.*")]})
+    assert result["status"] == "step_refused"
+
+
+def test_full_auto_judges_each_match_for_credentials(tree, tmp_path):
+    """A key file outside the project: confine.py lets it be read, the
+    full-auto policy calls it credential exploration -- for the pattern
+    too, by the path it reaches."""
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    (outside / "id_rsa").write_text("KEY")
+    (outside / "readme").write_text("hi")
+    engine = SafetyEngine()
+    engine.mode = "full-auto"
+    engine.begin_turn("read what is there")
+    ok, literal = engine.may_execute(read(f"{outside}/id_rsa"))
+    assert not ok and "Credential Exploration" in literal
+    ok, reason = engine.may_execute(read(f"{outside}/*"))
+    assert not ok and "Credential Exploration" in reason and "id_rsa" in reason
+    assert engine.may_execute(read(f"{outside}/r*")) == (True, "")
+
+
+def test_an_approval_of_a_read_covers_only_the_matches_it_saw(tree, tmp_path):
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    (outside / "a.key").write_text("x")
+    engine = SafetyEngine()
+    engine.mode = "full-auto"
+    engine.begin_turn("read the files")
+    step = read(f"{outside}/*")
+    engine.approve(step)
+    assert engine.may_execute(step) == (True, "")
+    (outside / "b.key").write_text("y")  # the pattern now reaches another key
+    ok, reason = engine.may_execute(step)
+    assert not ok and "Credential Exploration" in reason
+
+
+def test_file_read_checks_recorders_and_tool_see_the_matches(notes):
+    checked, recorded = [], []
+    safety.add_step_check(lambda step: checked.append(globbing.read_paths(step)) or None)
+    safety.add_step_recorder(lambda event, step, result: recorded.append((event, step)))
+    engine = SafetyEngine()
+    engine.mode = "ask"
+    result = _real_executor(engine).execute_plan({"plan": [read("abdul/*.*")]})
+    assert result["status"] == "ok", result
+    out = result["results"]["step_1"]
+    assert out["stdout"].startswith("==> abdul/notes.txt <==\ncall the landlord\n")
+    assert checked and all(c == ["abdul/notes.txt", "abdul/todo.md"] for c in checked)
+    assert [e for e, _ in recorded] == ["start", "done"]
+    for _event, step in recorded:
+        assert step["args"]["paths"] == ["abdul/notes.txt", "abdul/todo.md"]
+        assert step["expanded_from"] == "abdul/*.*"
+
+
+def test_file_write_and_patch_are_not_expanded(notes):
+    for tool, args in (
+        ("file_write", {"path": "abdul/*", "content": "x"}),
+        ("patch", {"patch": "x"}),
+    ):
+        step = {"id": "s", "tool": tool, "args": args}
+        assert globbing.expand_step(step) is step
+
+
+def test_the_planner_is_told_file_read_takes_a_pattern():
+    from codebud.tools.file_io import FileReadTool
+
+    assert "glob pattern" in FileReadTool.description
+    assert "every file it matches is read" in FileReadTool.description

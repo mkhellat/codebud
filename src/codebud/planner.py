@@ -404,7 +404,7 @@ CRITICAL RULES:
 1. Output ONLY valid JSON. No prose, no markdown, no code fences, no explanation.
 2. Every step must use one of the tools listed below.
 3. Use "command" (not "file_read") to list directory contents, search files, or run programs.
-4. "file_read" is only for reading a specific named file whose path you already know.
+4. "file_read" reads a specific named file whose path you already know, or every file a glob pattern matches (notes/*.txt).
 5. Step ids must be sequential: "step_0", "step_1", ...
 6. To run tests use: {{"tool": "command", "args": {{"cmd": "pytest -q"}}}}
 7. To change a few lines in a file use "patch", not "file_write". Never put shell variables or command substitution inside "file_write" content.
