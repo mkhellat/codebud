@@ -675,6 +675,26 @@ def test_identity_block_states_facts(monkeypatch):
     assert "never" not in block.lower()
 
 
+def test_identity_block_states_what_the_mode_lets_run(monkeypatch):
+    monkeypatch.setenv("OLLAMA_MODEL", "qwen2.5-coder:3b")
+    full = identity_block("full-auto")
+    assert "run any program except what the full-auto policy stops" in full
+    assert "allow-listed" not in full
+    assert "without a shell" in full
+    ask = identity_block("ask")
+    assert "run allow-listed programs; steps run without a shell." in ask
+    # the prefix is byte-identical in the other modes, and with no mode given
+    assert {identity_block(m) for m in ("", "ask", "auto", "plan", "edit")} == {ask}
+
+
+def test_answer_prompt_carries_the_mode(monkeypatch):
+    from codebud import llm_stub
+
+    monkeypatch.setenv("OLLAMA_MODEL", "m")
+    assert "any program" in llm_stub.answer_prompt("q", "o", None, "i", mode="full-auto")
+    assert "allow-listed" in llm_stub.answer_prompt("q", "o", None, "i", mode="auto")
+
+
 # -- the review pass (medium and high effort) ------------------------------------
 
 
