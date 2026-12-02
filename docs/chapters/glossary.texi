@@ -164,8 +164,9 @@ uses Ollama's @code{/api/generate} endpoint (streaming) and
 @item Plan error
 The planner's result @code{@{"status": "plan_error", "error": "..."@}} when
 it cannot produce a valid plan.  Common causes: the model returned empty
-output, invalid JSON, or a malformed plan, or it declined the request
-itself.  @code{AgentCore} turns it into a plain chat reply
+output, invalid JSON, or a malformed plan.  The model is never offered
+it; a model without a schema (the openai backend) that declines anyway
+is reported with its own reason.  @code{AgentCore} turns it into a plain chat reply
 (@code{@{"status": "chat_reply"@}}).  A plan the agent mode or the safety
 policy rejects is returned as @code{plan_refused} instead, with a message
 naming the step and the reason.
