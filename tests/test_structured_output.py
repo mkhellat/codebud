@@ -94,13 +94,12 @@ def test_normal_round_sends_the_round_schema(http):
     assert sent[0]["stream"] is True
 
 
-def test_json_retry_keeps_the_round_schema(http):
+def test_invalid_json_is_a_plan_error_without_a_second_request(http):
     sent, answers = http
     answers.extend(["not json", json.dumps(_good_plan())])
     result = _planner().generate_plan("do something")
-    assert result["status"] == "ok"
-    assert len(sent) == 2
-    assert sent[1]["format"] == sent[0]["format"]
+    assert result["status"] == "plan_error"
+    assert len(sent) == 1
 
 
 @pytest.mark.parametrize(
@@ -189,8 +188,10 @@ def test_generate_plan_schema_depends_on_observations(monkeypatch):
     assert seen[1] == round_schema(names, first=False)
 
 
-def test_later_round_invalid_json_is_still_a_plan_error(monkeypatch):
+def test_invalid_json_is_a_plan_error_in_any_round(monkeypatch):
     planner = _planner()
-    monkeypatch.setattr(planner, "_attempt", lambda *a, **k: None)
-    out = planner.generate_plan("q", observations=[{"step": "s"}])
-    assert out["status"] == "plan_error"
+    monkeypatch.setattr("codebud.planner.call_llm", lambda *a, **k: "{\"status\": \"ok\", \"pl")
+    for observations in ("", "round 1: ..."):
+        out = planner.generate_plan("q", observations=observations)
+        assert out["status"] == "plan_error"
+        assert "cut off after 20 characters" in out["error"]

@@ -26,9 +26,11 @@ their root causes, and how to fix them.
 @cindex chat reply instead of a plan
 
 When the model answers but no valid plan comes out of it --- the answer
-was not valid JSON even after one retry, or the model declined --- Codebud
-does not print a planner error.  It asks the model for a plain
-conversational answer instead and prints that.  So a chatty answer to a
+was not valid JSON (usually cut off at the output limit), or the model
+declined --- Codebud does not print a planner error.  The model is shown
+what went wrong and plans again in the next round, or replies in plain
+text; with the OpenAI backend a first round without a usable plan gets a
+plain conversational answer.  So a chatty answer to a
 request that should have produced a plan points to the causes below.  Run
 @command{codebud doctor} first: it checks most of them.
 

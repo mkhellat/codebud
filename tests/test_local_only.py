@@ -43,7 +43,10 @@ class _FakeOllama(BaseHTTPRequestHandler):
             self._send(json.dumps({"embeddings": [[1.0, 0.5, 0.25]] * n}).encode())
             return
         # /api/generate, streamed as NDJSON like Ollama
-        line = json.dumps({"response": json.dumps(PLAN), "done": True}) + "\n"
+        text = json.dumps(PLAN)
+        if "from these results" in request.get("prompt", "").lower():  # assess / final call
+            text = json.dumps({"status": "answer", "answer": "app.py is the only file."})
+        line = json.dumps({"response": text, "done": True}) + "\n"
         self._send(line.encode(), "application/x-ndjson")
 
     def log_message(self, *args):

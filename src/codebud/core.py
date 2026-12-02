@@ -31,6 +31,7 @@ from .executor import Executor
 from .llm_stub import (
     LLMUnavailable,
     ModelHeartbeat,
+    backend,
     call_llm_assess,
     call_llm_plain,
     call_llm_review,
@@ -211,8 +212,10 @@ class AgentCore:
         before this turn, the project context, ``observations`` (this
         turn's step results so far) and ``request``.
 
-        In the first round (no observations), when the model gave no usable JSON, it is
-        asked once more for a plain-text reply, as before the loop.
+        Unusable output (a plan_error) is not retried: the loop records it
+        as a round the model sees next time.  Only the OpenAI backend,
+        which is sent no schema and may answer in prose, still gets a
+        plain-text reply when the first round gives no usable JSON.
         """
         plan_output = self.planner.generate_plan(
             request,
@@ -222,7 +225,7 @@ class AgentCore:
             observations=observations,
             context_tag=self.context_tag or None,
         )
-        if plan_output.get("status") != "plan_error" or observations:
+        if plan_output.get("status") != "plan_error" or observations or backend() != "openai":
             return plan_output
         try:
             reply = call_llm_plain(

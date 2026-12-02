@@ -41,7 +41,7 @@ they are.
      │          │   │            │  │            │
      │ prompt   │   │ validate   │  │ run steps  │
      │ parse    │   │ step-by-   │  │ stop on err│
-     │ retry    │   │ step       │  └────┬───────┘
+     │          │   │ step       │  └────┬───────┘
      └────┬─────┘   └────────────┘       │
           │                        ┌─────┴──────┐
      ┌────▼──────┐            ┌────▼────┐  ┌────▼──────┐
@@ -118,10 +118,13 @@ instructions.
 LLM stub, strips any Markdown code fences and parses the JSON.  Ollama is
 sent a JSON schema with the request (@code{format}) and enforces it while
 generating: a reply, a plan or a plan error (the OpenAI backend does not
-take the schema).  In the first round only, unparsable output gets one retry with a minimal
-JSON-only prompt; if that fails too, @code{AgentCore} asks the model for a
-plain conversational answer instead (@code{call_llm_plain()}), which
-becomes the reply.
+take the schema).  Unusable output (typically cut off at the output limit) is not retried
+with another prompt: it comes back as a @code{plan_error} saying how many
+characters arrived, and the loop shows it to the model in the next round
+like a refused plan, in any round.  Only the OpenAI backend, which is
+sent no schema and may answer in prose, still gets a plain conversational
+answer (@code{call_llm_plain()}) when the first round gives no usable
+JSON.
 
 @item
 @strong{LLMPlanner} validates a plan: every step has @code{id},
@@ -340,28 +343,22 @@ and the final call use their own answer-shaped prompt
 
 @enumerate
 @item
-First call with the full prompt.  If @code{json.loads()} succeeds, the plan
+One call with the full prompt.  If @code{json.loads()} succeeds, the plan
 or reply is returned (a plan that fails validation comes back as
 @code{plan_invalid} or @code{plan_refused} with its steps, for the loop to
-show to the model).  If parsing fails, @code{None} is returned from
-@code{_attempt()} to signal a retry.
+show to the model).
 
 @item
-In the first round only, a retry with @code{_build_retry_prompt()}: a
-minimal two-paragraph prompt that says only ``output valid JSON'' and
-lists the tool names.  Most models that returned prose on the first try
-respond correctly here.  In later rounds this prompt would lose the
-observations, so unparsable output is reported instead and becomes an
-observation.
-
-@item
-If both attempts fail, @code{plan_error: "LLM returned invalid JSON"} is
-returned.
+If parsing fails, @code{plan_error} is returned: ``the model's output was
+not a complete plan (cut off after N characters)''.  There is no retry
+with a shorter prompt: such a prompt has no history, observations or
+project, and a model given it invents placeholder plans.  Output that is
+invalid JSON nowadays mostly means output that was cut off.  The loop
+records the round with this text, so the model sees it next time.
 @end enumerate
 
-An empty LLM response short-circuits the retry: it returns
-@code{plan_error: "LLM returned empty output"} immediately without a
-second call.
+An empty LLM response is a @code{plan_error: "LLM returned empty output"}
+the same way.
 
 The prompt always includes the last six conversation entries.  Older
 entries are dropped in blocks of six, not one per turn: the window starts
@@ -686,7 +683,7 @@ src/codebud/                   the package
 ├── __main__.py        python -m codebud
 ├── core.py            AgentCore orchestrator
 ├── loop.py            the turn loop: rounds, observations, budget, history
-├── planner.py         LLMPlanner (prompt + parse + retry)
+├── planner.py         LLMPlanner (prompt + parse)
 ├── persona.py         identity facts: codebud, model and backend, project
 ├── executor.py        Executor (step-by-step runner)
 ├── privacy.py         privacy level: locked / private / trusted

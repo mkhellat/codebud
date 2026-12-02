@@ -573,14 +573,17 @@ class TestSubcommandRouting:
         ):
             assert name in out, name
 
-    def test_run_subcommand_plan_error(self, monkeypatch):
-        """run subcommand exits 1 on plan_error."""
+    def test_run_subcommand_unusable_plans_end_in_the_fallback(self, monkeypatch):
+        """No round gives a usable plan and the final call no answer: the fallback."""
 
         class FakeAgent(_TurnLoop):
             executor = MagicMock()
 
-            def handle_user_message(self, msg, on_chunk=None):
+            def plan_round(self, request, observations="", *, on_chunk=None):
                 return _plan_error()
+
+            def assess_round(self, request, observations, *, final=False, on_chunk=None):
+                return {"status": "assess_error"}
 
             def is_powerful(self, step):
                 return False
@@ -593,7 +596,7 @@ class TestSubcommandRouting:
 
         monkeypatch.setattr("codebud.cli.common.make_agent", lambda: FakeAgent())
         rc = self._run_main(["run", "do something"])
-        assert rc == 1
+        assert rc == 1  # no answer was produced
 
     def test_run_subcommand_plan_error_prints_once(self, monkeypatch, capsys):
         """The plan_error message must appear exactly once, not duplicated

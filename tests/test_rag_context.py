@@ -196,6 +196,7 @@ def test_core_gives_the_plain_reply_the_retrieved_context(tmp_path, monkeypatch)
     monkeypatch.setattr("codebud.core.ModelHeartbeat.start", lambda self: None)
     monkeypatch.setattr("codebud.core.ModelHeartbeat.stop", lambda self: None)
     monkeypatch.setattr("codebud.core.retrieve", lambda message, history=None: [_hit()])
+    monkeypatch.setenv("CODEBUD_BACKEND", "openai")  # the only backend with a plain fallback
     seen = {}
 
     def plain(message, history=None, on_chunk=None, context_block="", mode=""):
