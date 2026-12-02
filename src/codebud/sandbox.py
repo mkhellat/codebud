@@ -233,6 +233,7 @@ class Sandbox:
         try:
             process = subprocess.run(
                 argvs[0],
+                stdin=subprocess.DEVNULL,  # never codebud's own (the chat's terminal)
                 capture_output=True,
                 text=True,
                 timeout=self.timeout,
@@ -312,7 +313,9 @@ class Sandbox:
             finally:
                 stream.close()
 
-        previous = None
+        # The first stage reads nothing (never codebud's own standard input,
+        # the chat's terminal); each later one reads the stage before it.
+        previous = subprocess.DEVNULL
         try:
             for i, argv in enumerate(argvs):
                 last = i == len(argvs) - 1
@@ -323,12 +326,12 @@ class Sandbox:
                     stderr=subprocess.PIPE,
                     env=env,
                 )
-                if previous is not None:
+                if previous is not subprocess.DEVNULL:
                     # The stage has its own copy now; ours would keep the
                     # writer from learning that its reader is gone (SIGPIPE).
                     previous.close()
                 processes.append(process)
-                previous = None if last else process.stdout
+                previous = subprocess.DEVNULL if last else process.stdout
                 streams = [(process.stderr, -1 - i)]
                 if last:
                     streams.append((process.stdout, i))
@@ -337,7 +340,7 @@ class Sandbox:
                     reader.start()
                     readers.append(reader)
         except Exception as e:  # noqa: BLE001 - a stage that cannot start stops them all
-            if previous is not None:
+            if previous is not subprocess.DEVNULL:
                 previous.close()
             _kill(processes)
             return {"stdout": "", "stderr": f"Sandbox error: {e}", "returncode": 1}
