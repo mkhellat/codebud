@@ -73,8 +73,8 @@ Then:
 ```bash
 # Install Ollama for their OS, then:
 ollama serve &                                   # if not already running
-ollama pull qwen2.5-coder:3b-instruct-q4_K_M
-export OLLAMA_MODEL=qwen2.5-coder:3b-instruct-q4_K_M
+ollama pull qwen2.5-coder:7b-instruct-q4_K_M
+export OLLAMA_MODEL=qwen2.5-coder:7b-instruct-q4_K_M
 codebud doctor
 ```
 
@@ -94,8 +94,8 @@ codebud index --status          # what changed since the last run
 Re-run `codebud index` after larger changes (only changed files are
 embedded). Needs numpy (`pip install 'codebud[rag]'`); without an index or
 numpy, requests run without context. `--no-rag` turns it off for one call.
-For edits, prefer the 7B model (`-m qwen2.5-coder:7b-instruct-q4_K_M`):
-with context it planned 5 of 6 test edits correctly, the 3B model none.
+The 7B model planned 5 of 6 test edits correctly with context; the 3B
+model (`qwen2.5-coder:3b-instruct-q4_K_M`, for little RAM) none.
 
 ## Running a task (for agents)
 

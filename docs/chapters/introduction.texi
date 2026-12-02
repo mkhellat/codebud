@@ -76,8 +76,10 @@ that needs the network --- is your explicit choice, and shown while it
 is in effect (@pxref{Privacy}).
 
 @item CPU-first
-The recommended model (@code{qwen2.5-coder:3b-instruct-q4_K_M}) runs on a
-2018 laptop CPU with 8@tie{}GB RAM.  The streaming LLM interface and live
+The recommended model (@code{qwen2.5-coder:7b-instruct-q4_K_M}) runs on a
+2018 laptop CPU with 16@tie{}GB RAM; the 3B model
+(@code{qwen2.5-coder:3b-instruct-q4_K_M}) needs only 8@tie{}GB and is
+faster, but answers less well.  The streaming LLM interface and live
 progress indicator keep the wait visible: planning takes about 30 seconds
 for the first request of a session and about 8 seconds after that
 (@pxref{Progress Output}).

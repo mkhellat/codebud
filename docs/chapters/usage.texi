@@ -93,7 +93,7 @@ codebud doctor
 If all checks pass, send your first request:
 
 @example
-OLLAMA_MODEL=qwen2.5-coder:3b-instruct-q4_K_M \
+OLLAMA_MODEL=qwen2.5-coder:7b-instruct-q4_K_M \
     codebud run "list the Python files in the current directory"
 @end example
 
@@ -103,7 +103,7 @@ the results of each step.  That is all there is to a basic run.
 To avoid typing the model name every time, export it in your shell:
 
 @example
-export OLLAMA_MODEL=qwen2.5-coder:3b-instruct-q4_K_M
+export OLLAMA_MODEL=qwen2.5-coder:7b-instruct-q4_K_M
 codebud run "list the Python files in the current directory"
 @end example
 
@@ -739,7 +739,7 @@ Example output when
 
 @example
   [FAIL] OLLAMA_MODEL is not set
-         -> Run: export OLLAMA_MODEL=qwen2.5-coder:3b-instruct-q4_K_M
+         -> Run: export OLLAMA_MODEL=qwen2.5-coder:7b-instruct-q4_K_M
 @end example
 
 @strong{Run @command{doctor} first} whenever you see a
@@ -1064,7 +1064,7 @@ Example output:
 
 @example
 Codebud resolved configuration:
-  OLLAMA_MODEL              = qwen2.5-coder:3b-instruct-q4_K_M   (environment)
+  OLLAMA_MODEL              = qwen2.5-coder:7b-instruct-q4_K_M   (environment)
   OLLAMA_BASE_URL           = http://localhost:11434             (default)
   EMBED_MODEL               = all-minilm                         (default)
   CODEBUD_RAG               = 1                                  (default)
@@ -1489,7 +1489,7 @@ safety policy files (@pxref{Policy JSON Files}).
 @item OLLAMA_MODEL
 @strong{Required.}  The model name exactly as it appears in
 @command{ollama list} (and @command{codebud models}).  Example:
-@code{qwen2.5-coder:3b-instruct-q4_K_M}.  Can be overridden per
+@code{qwen2.5-coder:7b-instruct-q4_K_M}.  Can be overridden per
 invocation with @option{--model}/@option{-m} on @command{run},
 @command{plan}, or @command{chat}, or switched mid-session with
 @code{/model @var{name}} in @command{chat} --- both validate the model
