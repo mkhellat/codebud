@@ -162,3 +162,35 @@ def test_openai_ignores_the_schema(monkeypatch):
     assert llm_stub.call_llm("p", schema=round_schema()) == "txt"
     assert "response_format" not in calls[0]
     assert "format" not in calls[0]
+
+
+def _statuses(schema):
+    return {o["properties"]["status"]["const"] for o in schema["anyOf"]}
+
+
+def test_later_round_schema_has_no_plan_error():
+    assert _statuses(round_schema(["command"])) == {"reply", "ok", "plan_error"}
+    assert _statuses(round_schema(["command"], first=False)) == {"reply", "ok"}
+
+
+def test_generate_plan_schema_depends_on_observations(monkeypatch):
+    seen = []
+
+    def attempt(prompt, on_chunk=None, schema=None):
+        seen.append(schema)
+        return {"status": "reply", "reply": "x"}
+
+    planner = _planner()
+    monkeypatch.setattr(planner, "_attempt", attempt)
+    names = planner.tool_registry.names()
+    planner.generate_plan("q")
+    planner.generate_plan("q", observations=[{"step": "s"}])
+    assert seen[0] == round_schema(names)
+    assert seen[1] == round_schema(names, first=False)
+
+
+def test_later_round_invalid_json_is_still_a_plan_error(monkeypatch):
+    planner = _planner()
+    monkeypatch.setattr(planner, "_attempt", lambda *a, **k: None)
+    out = planner.generate_plan("q", observations=[{"step": "s"}])
+    assert out["status"] == "plan_error"
