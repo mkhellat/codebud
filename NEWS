@@ -44,6 +44,9 @@ a safety policy you can read and change.
   conversation history records each round's steps and outcomes, never
   their output, so later requests can refer to what happened.
 
+  When an output is cut for the model, it is told how much is shown of
+  how many characters; a file read also states the file's size and lines.
+
   Codebud answers questions, greetings and how-to requests directly
   instead of forcing them into steps.  Its prompts state facts only:
   codebud, the model and backend it runs, the project, and that steps
