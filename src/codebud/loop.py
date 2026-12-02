@@ -27,6 +27,16 @@ or when a round's plan is identical to an earlier one of the same turn (no
 progress). In the last two cases one final answer call (same answer-shaped
 prompt, answer-only schema) answers from the observations it has.
 
+At medium and high effort (codebud/effort.py: LoopBudget.review) a draft
+answer from an assessment or the final call is reviewed once: one more
+answer-shaped call with the draft added decides {"status": "confirmed"}
+(the draft stands), {"status": "corrected", "answer"} (that answer
+replaces it) or {"status": "more", "missing"} (when a round remains, the
+missing text joins the observations and the loop goes on; the next draft
+is reviewed again, so at most once per round; otherwise the draft stands).
+An unusable review keeps the draft. The final call's answer is reviewed
+too, but its "more" never starts a round.
+
 The loop only decides; it neither prints nor asks. The caller passes
 ``execute`` (approve and run one round's steps: codebud.cli.steps
 RoundRunner) and, optionally, ``think`` (wrap a model call, e.g. in a
@@ -96,25 +106,36 @@ _TAIL = 800
 _PER_STEP = _HEAD + _TAIL
 _ERROR_LIMIT = 300
 
+# Tokens of a prompt that observations cannot have: the planner prompt's
+# static part (~1,500), the answer reserve (1,024) and room for the request.
+_FIXED_TOKENS = 3000
+
 
 @dataclass(frozen=True)
 class LoopBudget:
-    """How much one turn may use: model rounds that may run steps, and the
-    share of the context window (num_ctx) the observations may take.
+    """How much one turn may use: model rounds that may run steps, the
+    share of the context window (num_ctx) the observations may take, and
+    whether a review pass checks the answer (codebud/effort.py has the
+    levels).
 
     The default fits a 3B model at num_ctx 8192: the planner prompt's
     static part is ~1,500 tokens, retrieved project context at most 25%,
     the observations 30% (~7,300 characters), and 1,024 tokens stay free
     for the answer, leaving room for the conversation history. Effort
-    levels (a later change) are other values of this object.
+    levels are other values of this object.
     """
 
     rounds: int = 3
     output_share: float = 0.30
+    review: bool = False
 
     def output_chars(self) -> int:
-        """Characters of step output the observations may hold."""
-        return int(num_ctx() * self.output_share * _CHARS_PER_TOKEN)
+        """Characters of step output the observations may hold: the share
+        of num_ctx, but never so much that the planner prompt's fixed part
+        (_FIXED_TOKENS) no longer fits beside it."""
+        window = num_ctx()
+        tokens = min(window * self.output_share, window - _FIXED_TOKENS)
+        return max(0, int(tokens * _CHARS_PER_TOKEN))
 
     def per_step_chars(self) -> int:
         """Most characters one step's output may keep: a larger budget
@@ -350,7 +371,10 @@ def run_turn(
     under a progress indicator labelled "round 2". ``notice(text)`` is
     told about a round whose plan did not run.
     """
-    budget = budget or LoopBudget()
+    if budget is None:
+        from . import effort  # imported here: effort imports this module
+
+        budget = effort.budget()
     think = think or (lambda _label, call: call(None))
     notice = notice or (lambda _text: None)
     agent.begin_turn(message)
@@ -379,6 +403,13 @@ def run_turn(
             lambda on_chunk: agent.assess_round(
                 state["request"], obs, final=final, on_chunk=on_chunk
             ),
+        )
+
+    def review(draft: str) -> dict[str, Any]:
+        obs = observations()
+        return think(
+            "reviewing the answer",
+            lambda on_chunk: agent.review_round(state["request"], obs, draft, on_chunk=on_chunk),
         )
 
     seen: list[str] = []
@@ -419,20 +450,44 @@ def run_turn(
             break  # the final call below is the assessment of the last round
         verdict = assess(final=False)
         if verdict.get("status") == "answer":
-            return _finish(agent, turn, "reply", reply=str(verdict.get("answer", "")))
+            draft = str(verdict.get("answer", ""))
+            if not budget.review:
+                return _finish(agent, turn, "reply", reply=draft)
+            checked = review(draft)
+            if checked.get("status") == "more":  # rounds remain: the loop's condition
+                missing.append(
+                    f"after round {number}, the draft answer was found lacking: "
+                    f"{_one_line(checked['missing'])}"
+                )
+                continue
+            return _finish(agent, turn, "reply", reply=_reviewed(draft, checked))
         if verdict.get("status") == "llm_unavailable":
             return _finish(agent, turn, "llm_unavailable", error=str(verdict.get("error", "")))
         if verdict.get("status") == "more":
             missing.append(f"after round {number}, still missing: {_one_line(verdict['missing'])}")
-    return _final_round(agent, turn, assess)
+    return _final_round(agent, turn, assess, review if budget.review else None)
 
 
-def _final_round(agent, turn: TurnResult, assess) -> TurnResult:
-    """The last call: the answer-shaped prompt, only an answer possible."""
+def _reviewed(draft: str, checked: dict[str, Any]) -> str:
+    """The answer after a review: the corrected one, else (confirmed, "more"
+    with no round left, or an unusable review) the draft."""
+    if checked.get("status") == "corrected":
+        return str(checked["answer"])
+    return draft
+
+
+def _final_round(agent, turn: TurnResult, assess, review=None) -> TurnResult:
+    """The last call: the answer-shaped prompt, only an answer possible.
+    With ``review``, the answer is reviewed once; a review that asks for
+    more cannot start a round here (the rounds are spent, or the model
+    made no progress), so the draft stands."""
     out = assess(final=True)
     status = out.get("status")
     if status == "answer":
-        return _finish(agent, turn, "reply", reply=str(out.get("answer", "")))
+        draft = str(out.get("answer", ""))
+        if review is not None:
+            draft = _reviewed(draft, review(draft))
+        return _finish(agent, turn, "reply", reply=draft)
     if status == "llm_unavailable":
         return _finish(agent, turn, "llm_unavailable", error=str(out.get("error", "")))
     return _finish(agent, turn, "fallback", reply=FALLBACK_REPLY)
