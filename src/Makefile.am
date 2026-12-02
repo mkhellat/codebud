@@ -22,6 +22,7 @@ nobase_python_PYTHON = \
 	codebud/cli/run.py \
 	codebud/autopolicy.py \
 	codebud/cli/steps.py \
+	codebud/cmdline.py \
 	codebud/confine.py \
 	codebud/core.py \
 	codebud/crypto.py \

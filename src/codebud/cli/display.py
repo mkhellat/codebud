@@ -183,6 +183,16 @@ def print_step_header(index: int, step: dict[str, Any]) -> None:
     target = step_target(step)
     if target:
         _err(f"  {target}")
+    if tool == "command":
+        from codebud.cmdline import stage_steps
+
+        # A pipeline: the programs that run, each checked on its own.
+        stages = stage_steps(step)
+        if len(stages) > 1:
+            for stage in stages:
+                where = stage["pipeline"]
+                cmd = visible(stage["args"]["cmd"])
+                _err(f"  {_DIM}stage {where['stage']}/{where['stages']}:{_RESET} {cmd}")
     if tool == "patch":
         for line in visible(step.get("args", {}).get("patch", ""), one_line=False).splitlines():
             _err(f"  {_DIM}|{_RESET} {line}")
@@ -212,6 +222,9 @@ def print_step_result(result: dict[str, Any], *, verbose: bool = False, full: bo
         color = _RED
         mark = f"exit {rc}"
     summary = f"{color}{mark}{_RESET}"
+    stages = result.get("pipestatus")
+    if isinstance(stages, list) and len(stages) > 1:  # a pipeline: every stage's status
+        summary += f" (stages: {' '.join(map(str, stages))})"
     if stdout:
         summary += f", {lines} line{'s' if lines != 1 else ''} stdout"
     if stderr and rc == 0:

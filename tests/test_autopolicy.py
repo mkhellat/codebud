@@ -123,9 +123,10 @@ def test_other_modes_keep_the_allow_list(project, mode):
 
 
 def test_shell_syntax_stays_refused(engine):
-    reason = engine.refusal_reason(cmd("ls | wc -l"))
-    assert "without a shell" in reason
-    assert engine.validate_step(cmd("ls | wc -l")) is False
+    for text in ("ls > out.txt", "ls || wc -l", "ls | wc -l > out.txt"):
+        reason = engine.refusal_reason(cmd(text))
+        assert "without a shell" in reason
+        assert engine.validate_step(cmd(text)) is False
 
 
 def test_prompt_note_tells_the_model_full_auto_is_not_the_lists():

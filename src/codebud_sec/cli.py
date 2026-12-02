@@ -69,10 +69,10 @@ class EvidenceRecorder:
         self.log = log
 
     def __call__(self, event: str, step: dict, result: dict | None) -> None:
-        data = {
-            "event": event,
-            "step": _fit({k: step.get(k) for k in ("id", "tool", "description", "args")}),
-        }
+        recorded = {k: step.get(k) for k in ("id", "tool", "description", "args")}
+        if step.get("stages"):  # a pipeline: the commands it runs (codebud.cmdline)
+            recorded["stages"] = step["stages"]
+        data = {"event": event, "step": _fit(recorded)}
         if result is not None:
             data["result"] = _fit({k: v for k, v in result.items() if k != "metadata"})
         self.log.append("warning" if event == "refused" else "step", data)

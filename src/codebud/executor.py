@@ -141,6 +141,8 @@ class Executor:
                 "returncode": tool_result.get("returncode", 0),
                 "metadata": {"description": step["description"], "tool": tool_name, "args": args},
             }
+            if "pipestatus" in tool_result:  # a pipeline: every stage's exit status
+                results[step_id]["pipestatus"] = tool_result["pipestatus"]
 
             # Add memory snapshot
             self.memory.add_snapshot(step, results[step_id])
