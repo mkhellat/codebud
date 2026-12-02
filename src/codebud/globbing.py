@@ -204,6 +204,22 @@ def _expand_one(cmd: str, cwd: str | None) -> str:
     return shlex.join(argv)
 
 
+def is_pattern(path: Any) -> bool:
+    """Whether a file_read ``path`` has a glob character."""
+    return isinstance(path, str) and any(c in path for c in _MAGIC)
+
+
+def no_match(path: str) -> str:
+    """What a file_read reports for a pattern that matches no file: that,
+    not "File not found" (no file of that name was looked for).  A path is
+    one pattern; spaces in it are part of it, which the text says when it
+    has any."""
+    one = " (a path is one pattern; its spaces are part of it)" if any(
+        c.isspace() for c in path
+    ) else ""
+    return f"no file matches the pattern `{path}`{one}"
+
+
 def read_matches(path: Any, cwd: str | None = None) -> list[str] | None:
     """The files a file_read ``path`` names when it is a pattern: sorted,
     as expand_argv() matches a word (dotfiles only for a component that
@@ -212,7 +228,7 @@ def read_matches(path: Any, cwd: str | None = None) -> list[str] | None:
     nothing matches (the tool then reports the literal path). A leading
     ~ is the home directory, as the tool reads it. Raises GlobError for
     more than MAX_WORDS matches."""
-    if not isinstance(path, str) or not any(c in path for c in _MAGIC):
+    if not is_pattern(path):
         return None
     pattern = os.path.expanduser(path)
     if os.path.lexists(Path(cwd or os.getcwd()) / pattern):
