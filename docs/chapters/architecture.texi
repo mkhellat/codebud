@@ -160,7 +160,12 @@ output indented; secrets masked; bounded by the turn's budget
 (@code{loop.LoopBudget}: a number of rounds that run steps and a share
 of @env{CODEBUD_NUM_CTX} for step output, the largest outputs cut first,
 head and tail kept; capped so the planner prompt's fixed part still
-fits).  The effort level (@code{codebud/effort.py}, @pxref{Effort Levels})
+fits).  A cut output is preceded by a plain statement of what is shown,
+@samp{(showing the first 2,000 and the last 800 of 59,999 characters)};
+a step result may carry a @code{note}, shown as one line before the
+output (@code{file_read}: @samp{(file size: 3,702,114 bytes, 48,210
+lines)}, counted from the content already read).  Facts only, never
+advice.  The effort level (@code{codebud/effort.py}, @pxref{Effort Levels})
 picks the budget from one table: low 3 rounds and 30%, medium 5 and 40%,
 high 8 and 50%; medium and high also turn the review on.  The levels are
 resource budgets only, never prompt text.

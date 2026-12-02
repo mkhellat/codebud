@@ -208,13 +208,15 @@ class TurnResult:
 
 def _cut(text: str, cap: int) -> str:
     """``text`` limited to about ``cap`` characters: head and tail kept
-    (2/3 and 1/3 of the cap) with a marker for what was cut."""
+    (2/3 and 1/3 of the cap) with a marker for what was cut, and first a
+    plain statement of how much of the whole is shown."""
     if len(text) <= cap:
         return text
     head = cap * _HEAD // _PER_STEP
     tail = cap - head
     cut = len(text) - head - tail
-    return f"{text[:head]}\n[... {cut} characters cut ...]\n{text[len(text) - tail :]}"
+    shown = f"(showing the first {head:,} and the last {tail:,} of {len(text):,} characters)"
+    return f"{shown}\n{text[:head]}\n[... {cut} characters cut ...]\n{text[len(text) - tail :]}"
 
 
 def _fair_caps(sizes: list[int], total: int, per_step: int = _PER_STEP) -> list[int]:
@@ -293,6 +295,9 @@ def format_observations(rounds: list[Round], budget: LoopBudget | None = None) -
             summary = step_summary(rec.get("step") or {})
             lines.append(mask(f"round {r.number}, step {number}: {summary} -> {step_status(rec)}"))
             text, cap = outputs[id(rec)]
+            note = (rec.get("result") or {}).get("note")
+            if note:  # a fact the tool states about its output (file size)
+                lines.append(f"  ({mask(str(note))})")
             if text:
                 lines.extend(f"  {row}" for row in _cut(text, cap).splitlines())
     return "\n".join(lines)

@@ -97,9 +97,15 @@ class FileReadTool:
 
         try:
             with confine.open_for_read(source) as f:
+                size = os.fstat(f.fileno()).st_size
                 content = f.read()
 
-            return {"stdout": content, "stderr": "", "returncode": 0}
+            # The size is a fact for whoever sees only part of the output.
+            # Lines are counted from the content already read (one pass,
+            # no second read).
+            lines = content.count("\n") + (1 if content and not content.endswith("\n") else 0)
+            note = f"file size: {size:,} bytes, {lines:,} lines"
+            return {"stdout": content, "stderr": "", "returncode": 0, "note": note}
 
         except Exception as e:
             return {"stdout": "", "stderr": f"FileReadTool error: {e}", "returncode": 1}
