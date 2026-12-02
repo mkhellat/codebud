@@ -270,8 +270,35 @@ User: "what does the -r flag of grep do?"
 {"status": "reply", "reply": "It makes grep search directories recursively."}
 """
 
-    # Maximum number of prior turns to inject into the prompt.
+    # The last _HISTORY_WINDOW history messages are always in the prompt.
     _HISTORY_WINDOW = 6
+    # Old messages are dropped in blocks of this many (see _history_window).
+    _HISTORY_BLOCK = 6
+
+    @classmethod
+    def _history_start(cls, length: int) -> int:
+        """Index of the first history message shown for ``length`` messages.
+
+        A plain ``history[-N:]`` moves its start by one message (two per
+        turn) every turn, so the rendered history differs from the
+        previous prompt from its first line on and Ollama's prompt cache
+        cannot reuse it or anything after it.  Here the start only moves
+        in steps of ``_HISTORY_BLOCK``: ``(length - N) // block * block``
+        (0 while ``length <= N``).  Between steps the history block only
+        grows at its end, so the previous prompt's history is a prefix of
+        the next one's.  The window holds between N and N + block - 1
+        messages, never fewer than the last N.
+        """
+        if length <= cls._HISTORY_WINDOW:
+            return 0
+        return (length - cls._HISTORY_WINDOW) // cls._HISTORY_BLOCK * cls._HISTORY_BLOCK
+
+    @classmethod
+    def _history_window(cls, history: list[dict[str, str]] | None) -> list[dict[str, str]]:
+        """The part of ``history`` that goes into the prompt."""
+        if not history:
+            return []
+        return list(history[cls._history_start(len(history)) :])
 
     def _build_prompt(
         self,
@@ -291,7 +318,7 @@ User: "what does the -r flag of grep do?"
         # observations are already bounded by the loop's budget (a share of
         # num_ctx, codebud.loop.LoopBudget) and are this turn's material,
         # so they are kept.
-        window = list(history[-self._HISTORY_WINDOW :]) if history else []
+        window = self._history_window(history)
         hits = list(context_hits or [])
         budget = num_ctx() - _OUTPUT_RESERVE_TOKENS
         context_budget = int(num_ctx() * CONTEXT_SHARE)
@@ -406,7 +433,7 @@ USER REQUEST: {user_message}
 """
 
     def _format_history(self, history: list[dict[str, str]] | None) -> str:
-        """Render the last _HISTORY_WINDOW turns as a prompt block.
+        """Render ``history`` (already windowed, see _history_window) as a block.
 
         Returns an empty string when there is no history so the prompt is
         byte-for-byte identical to the pre-history version on the first turn.
@@ -414,7 +441,7 @@ USER REQUEST: {user_message}
         if not history:
             return ""
 
-        window = history[-self._HISTORY_WINDOW :]
+        window = history
         lines = ["CONVERSATION HISTORY (most recent last):\n"]
         for turn in window:
             role = turn.get("role", "user").upper()
