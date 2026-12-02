@@ -87,7 +87,7 @@ BUILTIN = {
     "default": Profile("default", "Ask before each step; data stays where you chose."),
     "unattended": Profile(
         "unattended",
-        "Fully unattended: nothing is asked, steps are not isolated. The allow-list still applies.",
+        "Fully unattended: nothing is asked, steps are not isolated. The full-auto policy applies.",
         mode="full-auto",
         privacy="trusted",
     ),
