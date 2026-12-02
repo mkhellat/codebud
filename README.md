@@ -29,7 +29,7 @@ yay -S ollama          # or: paru -S ollama
 
 # 2. Start the server and pull the recommended model
 sudo systemctl enable --now ollama
-ollama pull qwen2.5-coder:3b-instruct-q4_K_M
+ollama pull qwen2.5-coder:7b-instruct-q4_K_M
 ollama pull all-minilm    # optional: small embedding model for project search
 # Optional but recommended: bubblewrap isolates command steps (no network,
 # project-only writes, secrets hidden): pacman -S bubblewrap / apt install bubblewrap
@@ -44,7 +44,7 @@ make && make check
 sudo make install         # or: ./configure --prefix=$HOME/.local && make install
 
 # 4. Run
-export OLLAMA_MODEL=qwen2.5-coder:3b-instruct-q4_K_M
+export OLLAMA_MODEL=qwen2.5-coder:7b-instruct-q4_K_M
 codebud doctor            # verify the environment
 codebud run "your task"
 
@@ -121,9 +121,10 @@ codebud chat              # /sources, /rag on|off, /index inside chat
 
 Search combines embeddings (`all-minilm` by default), BM25 keyword matching
 and exact symbol names; nothing leaves your machine. The index is built
-only when you ask, and chat says when it is out of date. For edits, use the
-7B model (`-m qwen2.5-coder:7b-instruct-q4_K_M`): in our tests it planned
-5 of 6 edits against the right file, the 3B model none. Details and
+only when you ask, and chat says when it is out of date. The recommended
+7B model planned 5 of 6 test edits against the right file; the 3B model
+(`qwen2.5-coder:3b-instruct-q4_K_M`, for machines with less than 16 GB of
+RAM) none. Details and
 measurements: "The index Subcommand" and "Project Search Evaluation" in the
 manual.
 

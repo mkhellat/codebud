@@ -75,11 +75,14 @@ their size, so the 7B model is several times slower on this hardware.
 If you have an NVIDIA GPU, Ollama uses it automatically and speeds improve
 by 10--50x, making even the 7B model interactive.
 
-@strong{Recommendation for CPU-only laptops (e.g. i7-8550U, 16 GB RAM):}
-use @code{qwen2.5-coder:3b-instruct-q4_K_M}.  It fits in RAM, produces
-valid JSON plans reliably, and answers in about 30 s for the first request
-of a session and about 8 s after that.  The 1.5B model is faster but less
-accurate at following structured JSON instructions.
+@strong{Recommendation:} use @code{qwen2.5-coder:7b-instruct-q4_K_M}.
+On a CPU-only laptop (i7-8550U, 16 GB RAM) it answered 16 of the 18
+checks of codebud's 10-turn chat evaluation correctly in 555 s at the
+default effort, where the 3B model misread command output and guessed
+file contents.  On a machine with less than 16 GB of RAM, use
+@code{qwen2.5-coder:3b-instruct-q4_K_M}: it fits in 8 GB and is faster,
+but answers less well.  The 1.5B model is faster still but less accurate
+at following structured JSON instructions.
 
 
 @node Choosing a Model
@@ -191,7 +194,7 @@ the server is not running --- start it with one of the methods above.
 Download a model with:
 
 @example
-ollama pull qwen2.5-coder:3b-instruct-q4_K_M
+ollama pull qwen2.5-coder:7b-instruct-q4_K_M
 @end example
 
 Ollama downloads the model weights in parallel chunks and displays a progress
@@ -347,14 +350,14 @@ https or an SSH tunnel (@pxref{LLM Backend Variables}).
 Example --- run Codebud with the 3B model:
 
 @example
-export OLLAMA_MODEL=qwen2.5-coder:3b-instruct-q4_K_M
+export OLLAMA_MODEL=qwen2.5-coder:7b-instruct-q4_K_M
 codebud run "create a hello.py that prints Hello, world"
 @end example
 
 Or inline for a one-off run:
 
 @example
-OLLAMA_MODEL=qwen2.5-coder:3b-instruct-q4_K_M codebud run "..."
+OLLAMA_MODEL=qwen2.5-coder:7b-instruct-q4_K_M codebud run "..."
 @end example
 
 Use @command{codebud models} to see all pulled models with the active one
@@ -628,8 +631,8 @@ Observed results on an i7-8550U (CPU-only, 16 GB RAM):
 
 @multitable @columnfractions .45 .20 .35
 @headitem Model @tab Warm time @tab Notes
-@item @code{qwen2.5-coder:3b-instruct-q4_K_M} @tab ~10 s @tab Recommended; direct answer
-@item @code{qwen2.5-coder:7b-instruct-q4_K_M} @tab ~17 s @tab Better reasoning; still usable
+@item @code{qwen2.5-coder:3b-instruct-q4_K_M} @tab ~10 s @tab For less than 16 GB of RAM
+@item @code{qwen2.5-coder:7b-instruct-q4_K_M} @tab ~17 s @tab Recommended; better reasoning
 @item @code{qwen3.5:0.8b} @tab ~8 min @tab Thinking model; unsuitable for Codebud
 @end multitable
 
@@ -702,12 +705,12 @@ ollama serve
 
 @item Download the recommended model
 @example
-ollama pull qwen2.5-coder:3b-instruct-q4_K_M
+ollama pull qwen2.5-coder:7b-instruct-q4_K_M
 @end example
 
 @item Run Codebud with that model
 @example
-export OLLAMA_MODEL=qwen2.5-coder:3b-instruct-q4_K_M
+export OLLAMA_MODEL=qwen2.5-coder:7b-instruct-q4_K_M
 codebud run "your task here"
 @end example
 

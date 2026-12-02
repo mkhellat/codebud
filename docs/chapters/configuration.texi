@@ -170,7 +170,7 @@ codebud config
 To make a variable permanent, add it to your shell profile:
 
 @example
-echo 'export OLLAMA_MODEL=qwen2.5-coder:3b-instruct-q4_K_M' >> ~/.zshrc
+echo 'export OLLAMA_MODEL=qwen2.5-coder:7b-instruct-q4_K_M' >> ~/.zshrc
 @end example
 
 
@@ -1010,7 +1010,7 @@ Example output:
 
 @example
 Codebud resolved configuration:
-  OLLAMA_MODEL              = qwen2.5-coder:3b-instruct-q4_K_M   (environment)
+  OLLAMA_MODEL              = qwen2.5-coder:7b-instruct-q4_K_M   (environment)
   OLLAMA_BASE_URL           = http://localhost:11434             (default)
   EMBED_MODEL               = all-minilm                         (default)
   CODEBUD_RAG               = 1                                  (default)

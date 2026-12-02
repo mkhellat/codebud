@@ -33,7 +33,7 @@ _RULES: list[tuple[str, str, str]] = [
     (
         "OLLAMA_MODEL is not set",
         "Codebud does not know which model to plan with.",
-        "export OLLAMA_MODEL=qwen2.5-coder:3b-instruct-q4_K_M  (or `model` in config.toml)",
+        "export OLLAMA_MODEL=qwen2.5-coder:7b-instruct-q4_K_M  (or `model` in config.toml)",
     ),
     (
         "CODEBUD_BACKEND",
@@ -95,7 +95,7 @@ _RULES: list[tuple[str, str, str]] = [
         "The model's plan left out arguments its tools need, even after being told "
         "what was wrong (typical of small models planning edits).",
         "Try again, or switch to a larger model for this request: "
-        "/model qwen2.5-coder:7b-instruct-q4_K_M (or -m on run/plan).",
+        "/model qwen2.5-coder:14b-instruct-q4_K_M (or -m on run/plan).",
     ),
     # Mode before policy: a policy refusal can name the mode as its reason.
     (

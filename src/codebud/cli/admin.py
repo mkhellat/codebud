@@ -302,7 +302,7 @@ def cmd_models(_args):
 
     if not models:
         print("No models downloaded. Pull one with:")
-        print("  ollama pull qwen2.5-coder:3b-instruct-q4_K_M")
+        print("  ollama pull qwen2.5-coder:7b-instruct-q4_K_M")
         return
 
     print(f"{_OUT_BOLD}{'NAME':<45} {'SIZE':>8}  {'SELECTED'}{_OUT_RESET}")
