@@ -91,6 +91,8 @@ def _play_turn(agent, args, policy: str) -> None:
     if turn.status in ("reply", "fallback"):
         if turn.reply:
             print(common.reply_text(turn.reply), flush=True)
+        if turn.status == "fallback":
+            sys.exit(1)  # no answer was produced: a script must see a failure
     elif turn.status != "stopped":
         print_error(turn.error or "unknown error", label="Plan error")
         sys.exit(1)

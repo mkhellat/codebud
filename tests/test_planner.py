@@ -126,13 +126,6 @@ class TestPromptContent:
         result = registry.describe_tools()
         assert "When to use" in result
 
-    def test_retry_prompt_contains_tool_names(self):
-        planner = LLMPlanner(_make_registry(["file_write", "command"]), _make_safety())
-        prompt = planner._build_retry_prompt("do something")
-        assert "file_write" in prompt
-        assert "command" in prompt
-        assert "JSON" in prompt
-
 
 # ---------------------------------------------------------------------------
 # Retry logic tests
@@ -156,38 +149,22 @@ class TestRetryLogic:
         assert result["status"] == "ok"
         assert call_count[0] == 1
 
-    def test_prose_first_then_valid_json_retry(self):
-        """If first call returns prose, the retry call returns valid JSON."""
+    def test_prose_is_a_plan_error_with_no_second_call(self):
+        """Output that is not JSON is reported as a plan_error that says how
+        much arrived; there is no retry with a context-free prompt."""
         planner = LLMPlanner(_make_registry(), _make_safety())
-        responses = [
-            "Sure! Here is my plan for you...",  # prose — invalid JSON
-            json.dumps(_good_plan()),  # valid JSON on retry
-        ]
-        call_count = [0]
+        prompts = []
 
         def fake_llm(prompt, timeout=600.0, on_chunk=None, schema=None, max_tokens=None):
-            resp = responses[call_count[0]]
-            call_count[0] += 1
-            return resp
-
-        with patch("codebud.planner.call_llm", fake_llm):
-            result = planner.generate_plan("do something")
-
-        assert result["status"] == "ok"
-        assert call_count[0] == 2
-
-    def test_invalid_json_both_attempts_returns_plan_error(self):
-        """If both attempts return invalid JSON, plan_error is returned."""
-        planner = LLMPlanner(_make_registry(), _make_safety())
-
-        def fake_llm(prompt, timeout=600.0, on_chunk=None, schema=None, max_tokens=None):
-            return "not json at all"
+            prompts.append(prompt)
+            return "Sure! Here is my plan for you..."
 
         with patch("codebud.planner.call_llm", fake_llm):
             result = planner.generate_plan("do something")
 
         assert result["status"] == "plan_error"
-        assert "invalid JSON" in result["error"]
+        assert "not a complete plan (cut off after 32 characters)" in result["error"]
+        assert len(prompts) == 1
 
     def test_empty_output_returns_plan_error_immediately(self):
         """Empty string output returns plan_error without a retry."""
@@ -203,8 +180,6 @@ class TestRetryLogic:
 
         assert result["status"] == "plan_error"
         assert "empty output" in result["error"]
-        # Empty output short-circuits; first _attempt returns plan_error directly
-        # so the retry is never reached
         assert call_count[0] == 1
 
     def test_code_fence_stripped_before_parse(self):

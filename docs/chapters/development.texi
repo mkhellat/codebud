@@ -34,7 +34,7 @@ make coverage      @r{# tests + branch coverage → htmlcov/}
 Or invoke pytest directly for a single test:
 
 @example
-pytest tests/test_planner.py::TestRetryLogic::test_prose_first_then_valid_json_retry -v
+pytest tests/test_planner.py::TestRetryLogic::test_prose_is_a_plan_error_with_no_second_call -v
 @end example
 
 All tests pass without a running Ollama server.  Tests that would require
@@ -136,7 +136,7 @@ tests/
 │                                python -m codebud
 ├── test_plan_args.py            required tool arguments, plan_invalid
 │                                with the reason
-├── test_planner.py              prompt content, retry, context budget
+├── test_planner.py              prompt content, plan errors, context budget
 ├── test_privacy.py              privacy dial: locked/private/trusted,
 │                                trust never lifts safety
 ├── test_profiles.py             built-in and user profiles, precedence,
