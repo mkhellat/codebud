@@ -20,7 +20,8 @@ a safety policy you can read and change.
   Project search: codebud index builds a per-project index, and the
   most relevant code goes into each plan as project context, fenced by
   one random tag per turn so the rounds of a turn reuse Ollama's prompt
-  cache.
+  cache.  Old conversation turns leave the prompt in blocks, so the
+  history stays cacheable from turn to turn.
 
   Profiles bundle a mode, a privacy level, a policy and a prompt
   (built in: default, unattended; your own in ~/.config/codebud/profiles/).
