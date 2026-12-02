@@ -287,7 +287,7 @@ def test_the_rounds_budget_ends_with_a_final_answer_call(agent, model):
     ]
     final = model["assess_prompts"][2]
     assert final.endswith(f"{llm_stub.ANSWER_INSTRUCTION}\nAssistant:")
-    assert "say what you could not find out" in final
+    assert "if the results do not hold something the request needs, say what." in final
     assert "round 3, step 1: command(ls c)" in final
     assert llm_stub.ASSESS_INSTRUCTION not in final
 
