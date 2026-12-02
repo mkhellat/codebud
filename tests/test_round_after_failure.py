@@ -97,6 +97,26 @@ def test_all_approved_still_covers_later_reads(monkeypatch):
     assert outcome.ran == 2
 
 
+def test_a_step_not_run_records_why_and_the_observation_says_it():
+    from codebud.loop import step_status
+
+    agent = _Agent({1: "failed"})
+    outcome = run_steps(agent, [read(1, "a"), write(2, "b")], "full-auto")
+    assert outcome.records[1]["why"] == "step 1 failed"
+    assert step_status(outcome.records[1]) == "not run (step 1 failed)"
+
+    agent = _Agent({1: "refused"})
+    outcome = run_steps(agent, [write(1, "a"), write(2, "b")], "full-auto")
+    assert step_status(outcome.records[1]) == "not run (step 1 was refused)"
+
+
+def test_other_not_run_statuses_are_unchanged():
+    from codebud.loop import step_status
+
+    assert step_status({"status": "not run"}) == "not run"
+    assert step_status({"status": "skipped"}) == "not run (skipped by the user)"
+
+
 @pytest.mark.parametrize("script", [{}, {2: "failed"}])
 def test_nothing_changes_before_the_failure(script):
     agent = _Agent(script)

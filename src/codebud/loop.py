@@ -155,7 +155,8 @@ class Round:
     ``records`` (when the steps were offered to run) has one entry per
     step, in order: {"step", "status": ok | failed | skipped | refused |
     unconfirmed | "not run", "result": stdout/stderr/returncode when it
-    ran, "error": text when refused or crashed}. ``refusal`` (when the plan
+    ran, "error": text when refused or crashed, "why": for a step not run
+    because an earlier one failed or was refused}. ``refusal`` (when the plan
     was not run at all) is the planner's status -- plan_refused,
     plan_invalid, plan_error -- and ``error`` says why.
     """
@@ -256,6 +257,8 @@ def step_status(record: dict[str, Any]) -> str:
         return "not run (skipped by the user)"
     if status == "unconfirmed":
         return "not run (no one to confirm it)"
+    if record.get("why"):
+        return f"not run ({record['why']})"
     return "not run"
 
 

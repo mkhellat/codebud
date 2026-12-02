@@ -64,7 +64,8 @@ class StepsOutcome:
     # One entry per step, in order: {"step": the step dict, "status": ok |
     # failed | skipped | refused | unconfirmed | "not run", "result":
     # stdout/stderr/returncode when it ran, "error": text when refused or
-    # crashed}. They become the turn loop's observations.
+    # crashed, "why": for a step not run after an earlier one failed, "step N
+    # failed" or "step N was refused"}. They become the turn loop's observations.
     records: list[dict[str, Any]] = field(default_factory=list)
 
     def add(self, other: "StepsOutcome") -> None:
@@ -130,6 +131,7 @@ def run_steps(
     ask_each = policy == "ask"
     all_approved = False  # "a" in ask mode: the rest run without asking...
     broke = 0  # the first step that failed or was refused
+    broke_refused = False
     for number, step in enumerate(steps, 1):
         print_step_header(number, step)
         record = outcome.records[number - 1]
@@ -137,7 +139,8 @@ def run_steps(
         # After a failure, a step that could change something does not run
         # (it may depend on the failed one); a step that only reads does.
         if broke and not agent.is_harmless(step):
-            print_status(f"-- not run: step {broke} failed; steps that change things do not run after it")
+            record["why"] = f"step {broke} " + ("was refused" if broke_refused else "failed")
+            print_status(f"-- not run: {record['why']}; steps that change things do not run after it")
             continue
 
         # ...except a step that sends data off the machine, which is still
@@ -198,7 +201,8 @@ def run_steps(
                 refused = result.get("status") == "step_refused"
                 record.update(status="refused" if refused else "failed", error=error)
             outcome.failed = True
-            broke = broke or number
+            if not broke:
+                broke, broke_refused = number, record["status"] == "refused"
             continue
         out = result["results"].get(step["id"], {})
         print_step_result(out, verbose=verbose, full=full_output)
