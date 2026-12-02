@@ -307,12 +307,55 @@ class TestConversationHistory:
         planner = LLMPlanner(_make_registry(), _make_safety())
         history = [{"role": "user", "content": f"turn {i}"} for i in range(20)]
         prompt = planner._build_prompt("latest request", history=history)
-        # The last 6 turns (14..19) must be present
+        # The last 6 turns (14..19) must be present, with 12..19 shown
         assert "turn 19" in prompt
         assert "turn 14" in prompt
+        assert "turn 12" in prompt
         # Earlier turns must be excluded
-        assert "turn 13" not in prompt
+        assert "turn 11" not in prompt
         assert "turn 0" not in prompt
+
+    def test_history_start_stable_between_block_boundaries(self):
+        """The window start moves only in whole blocks, never one turn at a time."""
+        starts = [LLMPlanner._history_start(n) for n in range(0, 61, 2)]
+        moves = [b - a for a, b in zip(starts, starts[1:]) if b != a]
+        assert moves and all(m == LLMPlanner._HISTORY_BLOCK for m in moves)
+        assert all(s % LLMPlanner._HISTORY_BLOCK == 0 for s in starts)
+        # Most turns do not move it at all.
+        assert len(moves) < len(starts) // 2
+
+    def test_history_window_keeps_last_six(self):
+        """At least the last _HISTORY_WINDOW messages are always shown."""
+        n = LLMPlanner._HISTORY_WINDOW
+        for length in range(1, 80):
+            start = LLMPlanner._history_start(length)
+            assert length - start >= min(n, length)
+            assert length - start < n + LLMPlanner._HISTORY_BLOCK
+
+    def test_history_block_is_prefix_of_next_turn(self):
+        """Between drops, turn k's history block is a prefix of turn k+1's."""
+        planner = LLMPlanner(_make_registry(), _make_safety())
+        hist = [{"role": "user", "content": f"m{i}"} for i in range(40)]
+        prefixes = 0
+        for length in range(2, 38, 2):
+            a = planner._format_history(planner._history_window(hist[:length]))
+            b = planner._format_history(planner._history_window(hist[: length + 2]))
+            if LLMPlanner._history_start(length) == LLMPlanner._history_start(length + 2):
+                # drop the closing blank line, then b must continue a
+                assert b.startswith(a.rstrip("\n"))
+                prefixes += 1
+            else:
+                assert not b.startswith(a.rstrip("\n"))
+        assert prefixes > 10
+
+    def test_history_overflow_trimming_still_drops_oldest(self):
+        """A prompt over the context budget still sheds the oldest history."""
+        planner = LLMPlanner(_make_registry(), _make_safety())
+        history = [{"role": "user", "content": f"turn {i} " + "x" * 400} for i in range(12)]
+        with patch("codebud.planner.num_ctx", return_value=2500):
+            prompt = planner._build_prompt("req", history=history)
+        assert "turn 11 " in prompt
+        assert "turn 6 " not in prompt and "turn 9 " not in prompt
 
     def test_history_forwarded_through_generate_plan(self):
         """history passed to generate_plan must reach _build_prompt."""
