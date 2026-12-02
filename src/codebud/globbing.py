@@ -24,6 +24,16 @@ quoted (shlex.join), so the safety engine, the full-auto policy, the
 registered checks, the evidence recorder and the sandbox all see, judge
 and run the same argv. Expanding that command again changes nothing: its
 glob characters are quoted.
+
+A file_read step's ``path`` follows the same rules (read_matches): when
+it has a glob character and no file of that literal name exists, the
+step's ``args.paths`` is set to the sorted matches and ``expanded_from``
+to the pattern; ``path`` keeps the pattern. Every consumer reads the
+paths through read_paths(): the confinement check, the full-auto policy,
+the registered checks, the recorders and approvals (whose key is the
+step's args) all see the files that are read, never the pattern.
+file_write and patch are never expanded: writing to a pattern is
+ambiguous.
 """
 
 import glob
@@ -177,11 +187,63 @@ def expand_command(cmd: str, cwd: str | None = None) -> str:
     return shlex.join(argv)
 
 
+def read_matches(path: Any, cwd: str | None = None) -> list[str] | None:
+    """The files a file_read ``path`` names when it is a pattern: sorted,
+    as expand_argv() matches a word (dotfiles only for a component that
+    starts with a dot, nothing inside a hidden directory). None when
+    ``path`` has no glob character, a file of that literal name exists or
+    nothing matches (the tool then reports the literal path). A leading
+    ~ is the home directory, as the tool reads it. Raises GlobError for
+    more than MAX_WORDS matches."""
+    if not isinstance(path, str) or not any(c in path for c in _MAGIC):
+        return None
+    pattern = os.path.expanduser(path)
+    if os.path.lexists(Path(cwd or os.getcwd()) / pattern):
+        return None  # a file of that literal name: read as named
+    unseen = _unseen(cwd)
+    found = (m for m in glob.iglob(pattern, root_dir=cwd) if not unseen(m))
+    matches = sorted(itertools.islice(found, MAX_WORDS + 1))
+    if len(matches) > MAX_WORDS:
+        raise GlobError(f"{path} matches more than {MAX_WORDS} files; narrow the pattern")
+    return matches or None
+
+
+def read_paths(step: dict[str, Any]) -> list[Any]:
+    """The paths a file_read ``step`` reads: its expansion (``args.paths``)
+    if it has one, else its ``path`` as written."""
+    args = step.get("args") or {}
+    paths = args.get("paths")
+    if isinstance(paths, list):
+        return list(paths)
+    return [args.get("path")]
+
+
+def _expand_read(step: dict[str, Any], cwd: str | None) -> dict[str, Any]:
+    args = step.get("args") or {}
+    if "expanded_from" in step and isinstance(args.get("paths"), list):
+        return step  # expanded already: what was shown and approved
+    matches = read_matches(args.get("path"), cwd)
+    if matches is None:
+        if "paths" not in args:
+            return step
+        # A "paths" the step was planned with is not an expansion.
+        copy = dict(step)
+        copy["args"] = {k: v for k, v in args.items() if k != "paths"}
+        return copy
+    copy = dict(step)
+    copy["args"] = {**args, "paths": matches}
+    copy["expanded_from"] = args.get("path")
+    return copy
+
+
 def expand_step(step: dict[str, Any], cwd: str | None = None) -> dict[str, Any]:
     """``step`` with its command expanded (a copy whose ``args.cmd`` is
     the expanded command and ``expanded_from`` the command as planned), or
-    ``step`` itself when nothing changes or it is not a command. Raises
-    GlobError like expand_argv."""
+    ``step`` itself when nothing changes or it is not a command. A
+    file_read step's pattern is expanded into ``args.paths`` (see the
+    module docstring). Raises GlobError like expand_argv."""
+    if step.get("tool") == "file_read":
+        return _expand_read(step, cwd)
     if step.get("tool") != "command":
         return step
     args = step.get("args") or {}
@@ -201,6 +263,15 @@ def shown(step: dict[str, Any]) -> str | None:
     """``pattern  ->  expansion`` for a step expand_step() changed (the
     expansion cut at SHOWN_CHARS), or None."""
     original = step.get("expanded_from")
+    if step.get("tool") == "file_read":
+        paths = read_paths(step)
+        if not original or not isinstance((step.get("args") or {}).get("paths"), list):
+            return None
+        listed = ", ".join(str(p) for p in paths)
+        if len(listed) > SHOWN_CHARS:
+            listed = listed[:SHOWN_CHARS].rstrip() + " ..."
+        count = f"{len(paths)} match{'es' if len(paths) != 1 else ''}"
+        return f"{original}  ->  {count}: {listed}"
     cmd = (step.get("args") or {}).get("cmd", "")
     if not original or original == cmd:
         return None

@@ -578,6 +578,25 @@ pattern that expands to more than 10,000 words is refused.  A soft deny
 the user approves covers the expansion shown: if the pattern matches
 other paths when the step runs, it is asked about again.
 
+@cindex @code{file_read}, glob patterns
+A @code{file_read} path follows the same rules: when it has @code{*},
+@code{?} or @code{[} and no file of that literal name exists, every file
+it matches is read, each under a @samp{==> @var{path} <==} header as
+@command{head} prints several files; directories among the matches are
+skipped, and a pattern that matches nothing gives @samp{File not found}.
+The step keeps the pattern as its @code{path} and carries the matches in
+its @code{paths}; the confinement check, the full-auto policy, the
+registered checks, the evidence log and an approval all judge those
+paths, one by one, so a pattern never reads a file the same path
+written out would not: if one match is a secret file the step is
+refused, as that path would be.  @code{file_write} and @code{patch}
+never expand a pattern (writing to a pattern is ambiguous).
+
+@example
+Step 1 — file_read: read the notes
+  alpha/*  ->  2 matches: alpha/notes.txt, alpha/todo.md
+@end example
+
 @strong{Isolation.}  At privacy level @code{private} (the default) and
 @code{locked}, every command runs isolated with bubblewrap: no network
 unless the step declared it, the file system read-only except the project
@@ -759,8 +778,9 @@ never into its @file{.git/} (hooks and config run programs) or
 @file{.codebud/} (the project's command policy); @code{file_read} may
 read outside the project, as @command{cat} may, but never the secret
 files isolation hides (@file{~/.ssh}, @file{~/.gnupg}, @file{.netrc},
-@dots{}) or Codebud's own data, configuration and keys.  A step that
-breaks these rules is refused before it runs.  Within those limits they
+@dots{}) or Codebud's own data, configuration and keys.  A
+@code{file_read} glob pattern is checked file by file, for every file
+it matches.  A step that breaks these rules is refused before it runs.  Within those limits they
 use your rights: a write inside the project is a real write.
 
 @item

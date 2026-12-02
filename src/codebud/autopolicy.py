@@ -638,7 +638,10 @@ class Session:
         if tool == "command":
             found = _judge_command(str(args.get("cmd", "")), bool(args.get("network")), self)
         elif tool == "file_read":
-            found = _judge_read(args.get("path"))
+            from codebud.globbing import read_paths
+
+            # A pattern is judged by the files it reads (globbing.py).
+            found = [v for path in read_paths(step) for v in _judge_read(path)]
         elif tool == "file_write":
             found = _judge_write(args.get("path"), self)
         elif tool == "web_search":

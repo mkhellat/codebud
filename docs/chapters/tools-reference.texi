@@ -95,7 +95,8 @@ losing existing code.
 @section @code{file_read}
 @cindex file_read tool
 
-Reads the content of a named file and returns it in @code{stdout}.
+Reads the content of a named file, or of every file a glob pattern
+matches, and returns it in @code{stdout}.
 
 @subsection Arguments
 
@@ -105,6 +106,12 @@ Reads the content of a named file and returns it in @code{stdout}.
 directory.  It may be outside the project, but never one of your secret
 files (@file{~/.ssh}, @file{~/.gnupg}, @file{.netrc}, @dots{}) or
 Codebud's own data, configuration and keys, symlinks resolved first.
+
+The path may be a glob pattern (@code{*}, @code{?}, @code{[@dots{}]}),
+expanded as a command's patterns are (@pxref{The Sandbox}): when no file
+of that literal name exists, every file it matches is read, sorted, each
+checked on its own; directories among the matches are skipped.  A
+pattern that matches nothing is reported like a missing file.
 @end table
 
 @subsection Returns
@@ -123,10 +130,30 @@ On failure:
 Other errors (a directory, permission denied, @dots{}) are reported as
 @samp{FileReadTool error: @var{details}}.
 
+For a pattern, each file comes under a header, as @command{head} prints
+several files; a file that is refused or cannot be read shows its error
+under its header.  The return code is 0 when at least one file was read.
+The note lists the files read with their sizes:
+
+@example
+==> alpha/notes.txt <==
+call the landlord
+
+==> alpha/sub <==
+(a directory: skipped)
+
+==> alpha/todo.md <==
+- buy milk
+
+(note: 2 files: alpha/notes.txt (18 bytes), alpha/todo.md (11 bytes);
+1 directory skipped)
+@end example
+
 @subsection When to use
 
-Use @code{file_read} only when you know the exact name of a file you want
-to read.  Do @emph{not} use it to list a directory --- the planner
+Use @code{file_read} when you know the exact name of a file you want to
+read, or a pattern for the files you want (@code{notes/*.txt}).  Do
+@emph{not} use it to list a directory --- the planner
 disambiguates this in a critical rule: use @code{command} with
 @code{cmd: "ls"} to list directory contents.
 
