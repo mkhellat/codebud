@@ -14,7 +14,7 @@ format_context() renders the chunks as a prompt block within a token
 budget. The block says it is data, not instructions: a file can contain
 text aimed at the model, and the planner must treat it as reference
 material only (the SafetyEngine still checks every step regardless).
-It is fenced by a random tag chosen per request, which a file cannot
+It is fenced by a random tag chosen per turn, which a file cannot
 know, so it cannot fake the end of the block and a "request" after it;
 and lines of file text that imitate the prompt's own structure (USER
 REQUEST:, Now respond..., User:/Assistant:, a fence) are labelled
@@ -39,7 +39,7 @@ TOP_K = 5
 # previous request is added to the query so the search knows the topic.
 FOLLOW_UP_WORDS = 6
 
-# The block is fenced by a random tag chosen per request: text in a file
+# The block is fenced by a random tag chosen per turn: text in a file
 # cannot know it, so it cannot fake the end of the block and a "request"
 # after it (security review M1). The header says where the request is.
 _HEADER = (
@@ -92,18 +92,19 @@ def retrieve(message: str, history: list[dict[str, str]] | None = None) -> list[
         return []
 
 
-def context_block(hits: list[Hit]) -> str:
+def context_block(hits: list[Hit], tag: str | None = None) -> str:
     """``hits`` formatted within the standard share of the context window."""
     if not hits:
         return ""
-    return format_context(hits, int(num_ctx() * CONTEXT_SHARE))
+    return format_context(hits, int(num_ctx() * CONTEXT_SHARE), tag=tag)
 
 
 def format_context(hits: list[Hit], budget_tokens: int, tag: str | None = None) -> str:
     """Render ``hits`` as a prompt block of at most ``budget_tokens``.
 
     Chunks are added best first and only whole; "" if none fits. The block
-    is fenced by a random ``tag`` (one per call unless given, for tests).
+    is fenced by a random ``tag`` (a new one per call unless given; the agent
+    gives one per turn so the rounds of a turn render the same block).
     """
     tag = tag or secrets.token_hex(6)
     close = f"<<END CONTEXT {tag}>>"
