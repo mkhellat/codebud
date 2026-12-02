@@ -153,7 +153,9 @@ class FileReadTool:
             return {"stdout": "", "stderr": str(e), "returncode": 1}
 
         if not source.exists():
-            return {"stdout": "", "stderr": f"File not found: {path}", "returncode": 1}
+            # A pattern reaches here only when it matched nothing.
+            missing = globbing.no_match(path) if globbing.is_pattern(path) else f"File not found: {path}"
+            return {"stdout": "", "stderr": missing, "returncode": 1}
 
         try:
             with confine.open_for_read(source) as f:

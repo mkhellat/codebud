@@ -17,6 +17,32 @@ a safety policy you can read and change.
 
   Chat ends on quit, exit, q, /exit, /quit or Ctrl-D.
 
+  After a round of steps, the model now sees the forms it can answer
+  in (an answer, or what is still missing; for the review: confirmed,
+  revised or more).  Before, only the output schema held them, and the
+  stop-or-continue choice did not follow the model's judgment: a turn
+  often ended right after a failed step.  The review's "corrected" is
+  now "revised".
+
+  A file_read pattern that matches no file says so ("no file matches
+  the pattern ..."), instead of "File not found" for a file of that
+  name; a path with spaces is one pattern, and the message says that.
+
+  The model's observations and the conversation history show each
+  step's command, path or query exactly as planned (newlines written
+  \n), no longer cut to 80 characters with its spaces squeezed: a small
+  model copied the cut text into its next plan.
+
+  When the model's plan stops early, the model is told why: Ollama's
+  own message (e.g. "token repeat limit reached"), the output limit or
+  the time limit -- not "cut off after N characters", which read as a
+  length limit.
+
+  The planner no longer offers the model "plan_error": a reply says what
+  cannot be done.  The model's word for a plan ("plan") was completed
+  into "plan_error", turning a plan it was about to write into a
+  refusal.
+
   The recommended model is qwen2.5-coder:7b-instruct-q4_K_M (16 GB of
   RAM); qwen2.5-coder:3b-instruct-q4_K_M is for machines with less.  The
   setup steps, codebud doctor's hint and the skill files name the 7B.

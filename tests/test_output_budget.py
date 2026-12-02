@@ -104,3 +104,64 @@ def test_openai_gets_max_tokens(monkeypatch):
     with pytest.raises(llm_stub.LLMUnavailable):
         llm_stub._call_openai("p", 1024)
     assert seen["max_tokens"] == 1024
+
+
+def _stream(*chunks):
+    class _R:
+        def raise_for_status(self):
+            pass
+
+        def iter_lines(self):
+            for c in chunks:
+                yield json.dumps(c).encode()
+
+    return lambda *a, **k: _R()
+
+
+def test_ollama_error_in_the_stream_is_kept(monkeypatch):
+    """Ollama ends a generation with {"error": ...} (seen: "prediction
+    aborted, token repeat limit reached" after the model closed the JSON
+    inside an unclosed string).  The output so far is returned, and
+    last_end() says what stopped it."""
+    monkeypatch.setenv("OLLAMA_MODEL", "m")
+    monkeypatch.setattr(llm_stub, "_ollama_available", lambda: True)
+    monkeypatch.setattr(
+        llm_stub.requests,
+        "post",
+        _stream(
+            {"response": '{"status": "ok", "plan": [{"cmd": "ls', "done": False},
+            {"error": "prediction aborted, token repeat limit reached"},
+        ),
+    )
+    out = llm_stub.call_llm("p")
+    assert out == '{"status": "ok", "plan": [{"cmd": "ls'
+    assert llm_stub.last_end() == (
+        "Ollama stopped it: prediction aborted, token repeat limit reached"
+    )
+
+
+def test_output_limit_is_kept_and_a_new_call_clears_it(monkeypatch):
+    monkeypatch.setenv("OLLAMA_MODEL", "m")
+    monkeypatch.delenv("CODEBUD_NUM_CTX", raising=False)
+    monkeypatch.setattr(llm_stub, "_ollama_available", lambda: True)
+    monkeypatch.setattr(
+        llm_stub.requests, "post", _stream({"response": "{", "done": True, "done_reason": "length"})
+    )
+    llm_stub.call_llm("p", max_tokens=100)
+    assert llm_stub.last_end() == "it reached the output limit of 100 tokens"
+    monkeypatch.setattr(llm_stub.requests, "post", _stream({"response": "{}", "done": True}))
+    llm_stub.call_llm("p")
+    assert llm_stub.last_end() == ""
+
+
+def test_planner_says_why_the_plan_stopped(monkeypatch):
+    from codebud import planner
+
+    monkeypatch.setattr(planner, "call_llm", lambda *a, **k: '{"status": "ok", "plan": [')
+    monkeypatch.setattr(planner, "last_end", lambda: "Ollama stopped it: token repeat limit reached")
+    out = planner.LLMPlanner.__new__(planner.LLMPlanner)._attempt("x")
+    assert out == {
+        "status": "plan_error",
+        "error": "the model's output stopped after 26 characters, not a complete plan: "
+        "Ollama stopped it: token repeat limit reached",
+    }

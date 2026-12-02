@@ -128,7 +128,7 @@ def test_schema_and_validator_agree(obj):
     elif status == "reply":
         valid_by_planner = isinstance(obj.get("reply"), str) and bool(obj["reply"].strip())
     else:
-        valid_by_planner = status == "plan_error" and isinstance(obj.get("error"), str)
+        valid_by_planner = False  # plan_error is not offered: a reply says "can't"
     assert valid_by_schema == valid_by_planner
 
 
@@ -167,12 +167,29 @@ def _statuses(schema):
     return {o["properties"]["status"]["const"] for o in schema["anyOf"]}
 
 
-def test_later_round_schema_has_no_plan_error():
-    assert _statuses(round_schema(["command"])) == {"reply", "ok", "plan_error"}
-    assert _statuses(round_schema(["command"], first=False)) == {"reply", "ok"}
+def test_no_round_offers_plan_error():
+    """A traced 3B call: its word for the answer was "plan" (0.60), the
+    first token of "plan_error"; the masked decoding turned a plan into a
+    refusal.  A reply says "can't"."""
+    assert _statuses(round_schema(["command"])) == {"reply", "ok"}
 
 
-def test_generate_plan_schema_depends_on_observations(monkeypatch):
+def test_no_planner_status_starts_with_the_word_plan():
+    for status in _statuses(round_schema(["command"])):
+        assert not status.startswith("plan")
+
+
+def test_a_declined_plan_keeps_the_models_reason(monkeypatch):
+    from codebud import planner as planner_mod
+
+    monkeypatch.setattr(
+        planner_mod, "call_llm", lambda *a, **k: '{"status": "plan_error", "error": "no tool for that"}'
+    )
+    out = _planner()._attempt("x")
+    assert out == {"status": "plan_error", "error": "the model declined to plan: no tool for that"}
+
+
+def test_generate_plan_schema_is_the_same_in_every_round(monkeypatch):
     seen = []
 
     def attempt(prompt, on_chunk=None, schema=None, max_tokens=None):
@@ -185,7 +202,7 @@ def test_generate_plan_schema_depends_on_observations(monkeypatch):
     planner.generate_plan("q")
     planner.generate_plan("q", observations=[{"step": "s"}])
     assert seen[0] == round_schema(names)
-    assert seen[1] == round_schema(names, first=False)
+    assert seen[1] == round_schema(names)
 
 
 def test_invalid_json_is_a_plan_error_in_any_round(monkeypatch):
@@ -194,4 +211,4 @@ def test_invalid_json_is_a_plan_error_in_any_round(monkeypatch):
     for observations in ("", "round 1: ..."):
         out = planner.generate_plan("q", observations=observations)
         assert out["status"] == "plan_error"
-        assert "cut off after 20 characters" in out["error"]
+        assert "not valid JSON (20 characters)" in out["error"]

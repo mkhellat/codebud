@@ -127,6 +127,10 @@ On failure:
 @end example
 
 @noindent
+A glob pattern that matches no file gives @samp{no file matches the
+pattern `@var{path}`} instead.
+
+@noindent
 Other errors (a directory, permission denied, @dots{}) are reported as
 @samp{FileReadTool error: @var{details}}.
 

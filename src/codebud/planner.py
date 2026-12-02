@@ -20,11 +20,9 @@ linear plan using an LLM. The planner:
        "status": "ok",
        "plan": [...]
    }
-   or:
-   {
-       "status": "plan_error",
-       "error": "..."
-   }
+   or a reply {"status": "reply", "reply": "..."}, or (built here, never
+   offered to the model) {"status": "plan_error", "error": "..."} when the
+   output is not a usable plan
 
 The planner NEVER exposes chain-of-thought. It only returns the final plan.
 """
@@ -35,7 +33,7 @@ from collections.abc import Callable
 from typing import Any
 
 from . import cmdline, persona, profiles
-from .llm_stub import PLAN_MAX_TOKENS, LLMUnavailable, call_llm, num_ctx
+from .llm_stub import PLAN_MAX_TOKENS, LLMUnavailable, call_llm, last_end, num_ctx
 from .modes import prompt_note, step_allowed
 
 logger = logging.getLogger(__name__)
@@ -75,15 +73,15 @@ _REPLY_SCHEMA: dict[str, Any] = {
 }
 
 
-def round_schema(
-    tool_names: list[str] | None = None, first: bool = True
-) -> dict[str, Any]:
-    """JSON schema of one round's output: a reply, a plan or a plan error.
+def round_schema(tool_names: list[str] | None = None) -> dict[str, Any]:
+    """JSON schema of one round's output: a reply or a plan.
 
-    Only the first round may decline (plan_error): once tools have run, a
-    reply can say anything, and the option only lets a small model give up
-    on a plan it could write. With ``first`` False the schema offers a
-    reply or a plan.
+    No "plan_error": a reply can say that a request cannot be done.  The
+    option only let a small model give up on a plan it could write, and its
+    status began with the model's own word for its answer ("plan", 0.60 at
+    that slot on a traced 3B call), so the masked decoding turned the start
+    of a plan into "plan_error" and the model then wrote a refusal (measured
+    2026-12-02; with the option gone the same prompt gives the plan).
 
     It states what LLMPlanner._attempt and _validate_plan_structure accept
     (an empty reply is refused, steps need id, tool and args, args is an
@@ -113,17 +111,6 @@ def round_schema(
             "required": ["status", "plan"],
         },
     ]
-    if first:
-        options.append(
-            {
-                "type": "object",
-                "properties": {
-                    "status": {"const": "plan_error"},
-                    "error": {"type": "string"},
-                },
-                "required": ["status", "error"],
-            }
-        )
     return {"anyOf": options}
 
 
@@ -181,7 +168,7 @@ class LLMPlanner:
             observations=observations,
             context_tag=context_tag,
         )
-        schema = round_schema(self.tool_registry.names(), first=not observations)
+        schema = round_schema(self.tool_registry.names())
         result = self._attempt(prompt, on_chunk=on_chunk, schema=schema)
         return result
 
@@ -206,11 +193,14 @@ class LLMPlanner:
         try:
             plan_json = json.loads(llm_output)
         except Exception:
+            why = last_end()
             return {
                 "status": "plan_error",
                 "error": (
-                    "the model's output was not a complete plan "
-                    f"(cut off after {len(llm_output)} characters)"
+                    f"the model's output stopped after {len(llm_output)} characters, "
+                    f"not a complete plan: {why}"
+                    if why
+                    else f"the model's output was not valid JSON ({len(llm_output)} characters)"
                 ),
             }
 
@@ -219,6 +209,12 @@ class LLMPlanner:
             if isinstance(reply, str) and reply.strip():
                 return {"status": "reply", "reply": reply.strip()}
             return {"status": "plan_error", "error": "the model's reply was empty"}
+
+        if isinstance(plan_json, dict) and plan_json.get("status") == "plan_error":
+            # Not offered any more (no schema on the openai backend): the
+            # model's own reason, not "malformed".
+            reason = str(plan_json.get("error") or "").strip() or "no reason given"
+            return {"status": "plan_error", "error": f"the model declined to plan: {reason}"}
 
         if not self._validate_plan_structure(plan_json):
             return {"status": "plan_error", "error": "LLM returned malformed plan"}
@@ -269,7 +265,7 @@ User: "add a docstring at the top of src/app/main.py"
 
 Example 5:
 User: "order me a pizza"
-{"status": "plan_error", "error": "This request cannot be fulfilled with the available tools."}
+{"status": "reply", "reply": "I cannot order food: my tools only work on files and programs in this project."}
 
 Example 6:
 User: "what does the -r flag of grep do?"
@@ -425,11 +421,8 @@ SAFETY RULES (commands violating these will be rejected):
 RESPONSE FORMAT:
 {{"status": "ok", "plan": [{{"id": "step_0", "description": "...", "tool": "...", "args": {{...}}}}]}}
 
-When no tool is needed, or the conversation history or the observations already hold what the request needs:
+When no tool is needed, when the request cannot be done with these tools, or when the conversation history or the observations already hold what the request needs:
 {{"status": "reply", "reply": "<the answer>"}}
-
-On failure:
-{{"status": "plan_error", "error": "reason"}}
 
 After a plan's steps run, their results (or why a step or plan was refused) appear under OBSERVATIONS and you respond again in the same format: a reply, or a plan for further steps.
 
