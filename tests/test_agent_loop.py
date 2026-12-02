@@ -238,7 +238,7 @@ def test_a_failed_step_is_an_observation(agent, model):
     _turn(agent)
     second = model["assess_prompts"][0]
     assert "round 1, step 1: command(cat nope) -> exit 1" in second
-    assert "round 1, step 2: command(pytest) -> not run" in second
+    assert "round 1, step 2: command(pytest) -> not run (step 1 failed)" in second
 
 
 def test_an_invalid_plan_is_an_observation_the_model_corrects(agent, model):

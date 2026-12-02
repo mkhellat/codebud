@@ -33,7 +33,8 @@ a safety policy you can read and change.
 
   After a failed or refused step, the later steps of its round that only
   read still run (a read of a directory says it is one); steps that could
-  change something still do not.
+  change something still do not.  The model is told why a step did not
+  run ("not run (step 1 failed)").
 
   A request is played in rounds: the model plans, the steps run, and
   it sees what they printed (masked and bounded) or why a step or plan

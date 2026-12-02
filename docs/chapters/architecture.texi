@@ -142,7 +142,8 @@ pinning) and the evidence recorder, then calls
 @code{Sandbox.run_command(cmd)}, without a shell.  @code{MemoryStore}
 records each step.  After the first step that fails or is refused, the
 steps that only read (@code{is_harmless}) still run; the others are
-recorded as not run.  Each step's record (status,
+recorded as not run, with the reason (@samp{not run (step 1 failed)}).
+Each step's record (status,
 output, error) is an observation.
 
 @item
