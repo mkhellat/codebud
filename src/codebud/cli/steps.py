@@ -23,8 +23,10 @@ Whatever the policy, a step the full-auto policy stops with a soft deny
 that step for this turn; otherwise the executor refuses it and the model
 sees why. Unattended runs never ask.
 
-The first step that fails stops the round; the model sees that in the
-next round of the turn (codebud/loop.py). RoundRunner is the turn loop's
+After a step fails or is refused, the steps after it that could change
+something do not run; steps that only read (AgentCore.is_harmless) still
+do, since they cost nothing and may explain the failure. The model sees
+all of it in the next round of the turn (codebud/loop.py). RoundRunner is the turn loop's
 ``execute``: it shows each round's plan, asks for the first plan's review
 when the caller wants one, runs the steps and adds them up for the caller.
 """
@@ -53,7 +55,7 @@ POLICIES = ("ask", "auto", "full-auto")
 @dataclass
 class StepsOutcome:
     ran: int = 0
-    failed: bool = False  # a step failed; the rest of its round did not run
+    failed: bool = False  # a step failed or was refused (later steps that change things did not run)
     unconfirmed: int = 0  # needed a "y" but nobody could answer (no terminal)
     changed_files: bool = False  # a step could have changed project files
     aborted: bool = False  # the user answered "q": the turn stops
@@ -127,9 +129,16 @@ def run_steps(
     outcome.records = [{"step": step, "status": "not run"} for step in steps]
     ask_each = policy == "ask"
     all_approved = False  # "a" in ask mode: the rest run without asking...
+    broke = 0  # the first step that failed or was refused
     for number, step in enumerate(steps, 1):
         print_step_header(number, step)
         record = outcome.records[number - 1]
+
+        # After a failure, a step that could change something does not run
+        # (it may depend on the failed one); a step that only reads does.
+        if broke and not agent.is_harmless(step):
+            print_status(f"-- not run: step {broke} failed; steps that change things do not run after it")
+            continue
 
         # ...except a step that sends data off the machine, which is still
         # confirmed (unless privacy is trusted), as the docs promise.
@@ -181,7 +190,7 @@ def run_steps(
                 outcome.last_output = failed
                 outcome.outputs.append(failed)
                 record.update(status="failed", result=failed)
-                print_status(f"-- stopped: step {number} failed; the steps after it did not run")
+                print_status(f"-- step {number} failed; later steps that change files did not run")
             else:  # refused or crashed before producing output
                 label = "Refused" if result.get("status") == "step_refused" else "Step error"
                 error = str(result.get("error") or result)
@@ -189,7 +198,8 @@ def run_steps(
                 refused = result.get("status") == "step_refused"
                 record.update(status="refused" if refused else "failed", error=error)
             outcome.failed = True
-            break
+            broke = broke or number
+            continue
         out = result["results"].get(step["id"], {})
         print_step_result(out, verbose=verbose, full=full_output)
         outcome.ran += 1

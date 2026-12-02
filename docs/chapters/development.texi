@@ -207,8 +207,10 @@ tests/
 ├── test_step_environment.py    steps never see the passphrase or secret
 │                                settings (any privacy level)
 ├── test_step_checks.py          the core's hook for registered step checks
-├── test_steps.py                shared step loop: approval policies, the
-│                                first failure stops the run
+├── test_round_after_failure.py  after a failed or refused step, reads
+│                                still run and the rest does not
+├── test_steps.py                shared step loop: approval policies, a
+│                                failure stops later steps that change things
 ├── test_structured_output.py   model calls ask Ollama for schema-constrained
 │                                output: a planning round, the assessment
 │                                (answer or more) and the final answer

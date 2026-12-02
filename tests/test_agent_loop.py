@@ -233,12 +233,12 @@ def test_a_step_refused_at_execution_is_an_observation(agent, model):
 
 def test_a_failed_step_is_an_observation(agent, model):
     _stub_executor(agent, {"cat nope": "FAIL no such file"})
-    model["queue"] = [_plan("cat nope", "ls")]
+    model["queue"] = [_plan("cat nope", "pytest")]
     model["assess"] = [_answer("It does not exist.")]
     _turn(agent)
     second = model["assess_prompts"][0]
     assert "round 1, step 1: command(cat nope) -> exit 1" in second
-    assert "round 1, step 2: command(ls) -> not run" in second
+    assert "round 1, step 2: command(pytest) -> not run" in second
 
 
 def test_an_invalid_plan_is_an_observation_the_model_corrects(agent, model):
