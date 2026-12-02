@@ -351,7 +351,12 @@ An empty LLM response short-circuits the retry: it returns
 @code{plan_error: "LLM returned empty output"} immediately without a
 second call.
 
-The prompt includes up to the last six conversation entries.  Before
+The prompt always includes the last six conversation entries.  Older
+entries are dropped in blocks of six, not one per turn: the window starts
+at @math{(n - 6) // 6 * 6} for @var{n} entries, so it holds six to eleven
+of them.  Between drops the history only grows at its end, which keeps
+the prompt's start unchanged and Ollama's cached prefix valid from turn
+to turn.  Before
 sending, @code{_build_prompt()} checks the estimated size against the
 context window (@env{CODEBUD_NUM_CTX} minus a 1,024-token reserve for the
 answer) and drops retrieved context, then the oldest entries, until it
