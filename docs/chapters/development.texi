@@ -93,7 +93,8 @@ tests/
 ├── test_gitsafe.py              git runs none of the repository's configured
 │                                programs (fsmonitor, filters, textconv)
 ├── test_globbing.py             glob expansion (quoting, no match, dotfiles,
-│                                cap, display); every check sees the expansion
+│                                cap, display, file_read patterns); every
+│                                check sees the expansion
 ├── test_integrity.py            integrity manifest: pin, damaged file,
 │                                changed model/binary, PATH, symlinks
 ├── test_integrity_cli.py        integrity pin/verify/show: what is pinned,

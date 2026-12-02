@@ -407,23 +407,29 @@ def _first_non_option(args: list[str], value_opts: set[str]) -> str | None:
 
 
 def _file_refusal(tool: str, args: dict[str, Any]) -> str | None:
-    """Why a file tool step may not touch its path (confine.py), or None."""
+    """Why a file tool step may not touch its path (confine.py), or None.
+    A file_read step whose pattern was expanded (globbing.py) is judged
+    by every path it reads: one refused path refuses the step, as that
+    path written literally would be."""
     from codebud import confine
     from codebud.tools.patcher import patch_target
 
     if tool == "patch":
-        path = patch_target(args.get("patch") or "")
+        paths = [patch_target(args.get("patch") or "")]
+    elif tool == "file_read":
+        paths = globbing.read_paths({"args": args})
     else:
-        path = args.get("path")
-    if not isinstance(path, str) or not path:
-        return None  # a missing argument is the tool registry's to report
-    try:
-        if tool == "file_read":
-            confine.check_read(path)
-        else:
-            confine.check_write(path)
-    except confine.ConfinementError as exc:
-        return str(exc)
+        paths = [args.get("path")]
+    for path in paths:
+        if not isinstance(path, str) or not path:
+            continue  # a missing argument is the tool registry's to report
+        try:
+            if tool == "file_read":
+                confine.check_read(path)
+            else:
+                confine.check_write(path)
+        except confine.ConfinementError as exc:
+            return str(exc)
     return None
 
 

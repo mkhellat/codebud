@@ -122,6 +122,13 @@ def step_target(step: dict[str, Any]) -> str:
         path = args.get("path", "") if tool != "patch" else patch_target(args.get("patch") or "")
         if not path:
             return "(no file given)"
+        if tool == "file_read":
+            from codebud.globbing import shown as expansion
+
+            # A pattern: pattern  ->  N files: the files it reads.
+            listed = expansion(step)
+            if listed:
+                return visible(listed)
         real = os.path.realpath(os.path.expanduser(path))
         shown = real if real == os.path.abspath(path) else f"{path} -> {real}"
         if tool == "file_write":
