@@ -5,7 +5,8 @@ This module defines the Executor class, which runs a Cursor-style linear plan.
 The executor:
 
 1. Receives a validated plan from the planner
-2. Executes each step sequentially
+2. Executes each step sequentially, its glob patterns expanded first
+   (globbing.py) and checked again by the SafetyEngine as expanded
 3. Calls the appropriate tool from the tool registry
 4. Captures stdout, stderr, returncode, and metadata
 5. Stores memory snapshots
@@ -22,6 +23,7 @@ The executor does NOT:
 
 from typing import Any
 
+from codebud import globbing
 from codebud import safety as _safety
 
 
@@ -75,6 +77,18 @@ class Executor:
         results = {}
 
         for step in plan:
+            # Glob patterns are expanded here, once, right before the step
+            # runs: everything after this -- the safety checks, the
+            # recorders, the tool -- sees and runs the same argv
+            # (globbing.py). A step already expanded (cli/steps.py, which
+            # shows the expansion first) is left as it is.
+            try:
+                step = globbing.expand_step(step)
+            except (globbing.GlobError, OSError) as exc:
+                reason = f"refused: {exc}"
+                _safety.record_step("refused", step, {"error": reason})
+                return {"status": "step_refused", "error": reason, "step": step}
+
             step_id = step["id"]
             tool_name = step["tool"]
             args = step["args"]

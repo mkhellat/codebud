@@ -23,6 +23,10 @@ Whatever the policy, a step the full-auto policy stops with a soft deny
 that step for this turn; otherwise the executor refuses it and the model
 sees why. Unattended runs never ask.
 
+Each step's glob patterns are expanded before it is shown (globbing.py);
+the header shows ``pattern  ->  expansion``, and the confirmations, the
+soft deny and the executor all judge the expanded command.
+
 After a step fails or is refused, the steps after it that could change
 something do not run; steps that only read (AgentCore.is_harmless) still
 do, since they cost nothing and may explain the failure. The model sees
@@ -36,7 +40,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from codebud import privacy
+from codebud import globbing, privacy
 from codebud.cli.display import (
     print_plan,
     print_round,
@@ -133,6 +137,11 @@ def run_steps(
     broke = 0  # the first step that failed or was refused
     broke_refused = False
     for number, step in enumerate(steps, 1):
+        # Its glob patterns expanded now, once: what is shown, asked about
+        # and approved is the argv that runs (the executor leaves an
+        # expanded step as it is). A refused expansion is left to the
+        # executor, which says why.
+        step = globbing.preview(step)
         print_step_header(number, step)
         record = outcome.records[number - 1]
 
