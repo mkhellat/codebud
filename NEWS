@@ -17,6 +17,10 @@ a safety policy you can read and change.
 
   Chat ends on quit, exit, q, /exit, /quit or Ctrl-D.
 
+  The recommended model is qwen2.5-coder:7b-instruct-q4_K_M (16 GB of
+  RAM); qwen2.5-coder:3b-instruct-q4_K_M is for machines with less.  The
+  setup steps, codebud doctor's hint and the skill files name the 7B.
+
   Project search: codebud index builds a per-project index, and the
   most relevant code goes into each plan as project context, fenced by
   one random tag per turn so the rounds of a turn reuse Ollama's prompt
