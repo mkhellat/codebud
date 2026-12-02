@@ -20,6 +20,7 @@ nobase_python_PYTHON = \
 	codebud/cli/main.py \
 	codebud/cli/parser.py \
 	codebud/cli/run.py \
+	codebud/autopolicy.py \
 	codebud/cli/steps.py \
 	codebud/confine.py \
 	codebud/core.py \
