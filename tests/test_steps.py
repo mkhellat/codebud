@@ -34,6 +34,9 @@ class _Agent:
     def is_powerful(self, step):
         return step["args"].get("cmd", "").startswith("pytest")
 
+    def is_harmless(self, step):
+        return False  # nothing here only reads: after a failure nothing runs
+
     def confirmation_reason(self, step):
         return "Powerful command." if self.is_powerful(step) else None
 
@@ -106,7 +109,7 @@ def test_ask_q_and_end_of_input_abort(answers):
     assert agent.ran == []
 
 
-def test_first_failure_stops_the_run_even_after_a(answers):
+def test_a_failure_stops_the_rest_even_after_a(answers):
     """Chat's 'a' used to carry on after a failed step."""
     queue, _prompts = answers
     queue.append("a")
