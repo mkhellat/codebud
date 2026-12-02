@@ -28,9 +28,10 @@ steps are the same in spirit --- substitute your package manager where
 Arch Linux (rolling).  Other systemd-based distributions work with minor
 adjustments.
 @item RAM
-8 GB minimum (for the 3B model).  16 GB recommended.
+16 GB recommended (for the recommended 7B model); 8 GB minimum, with the
+3B model.
 @item Disk
-~3 GB for the recommended model, plus ~100 MB for the code and venv.
+~5 GB for the recommended model, plus ~100 MB for the code and venv.
 @item CPU
 Any modern x86-64.  No GPU required; see @ref{Choosing a Model} for
 speed expectations.
@@ -424,7 +425,7 @@ Pull the recommended model if you have not already (@pxref{Pulling a Model}),
 then:
 
 @example
-export OLLAMA_MODEL=qwen2.5-coder:3b-instruct-q4_K_M
+export OLLAMA_MODEL=qwen2.5-coder:7b-instruct-q4_K_M
 codebud run "list files in the current directory"
 @end example
 

@@ -23,8 +23,8 @@ it (there is no default):
 
 ```bash
 ollama serve &                                   # if not already running
-ollama pull qwen2.5-coder:3b-instruct-q4_K_M
-export OLLAMA_MODEL=qwen2.5-coder:3b-instruct-q4_K_M
+ollama pull qwen2.5-coder:7b-instruct-q4_K_M
+export OLLAMA_MODEL=qwen2.5-coder:7b-instruct-q4_K_M
 codebud doctor                                   # checks everything, prints fixes
 ```
 
@@ -46,9 +46,9 @@ codebud index --status          # what changed since the last run
 Re-run `codebud index` after larger changes (it only embeds changed files).
 It needs numpy (`pip install 'codebud[rag]'` or the distribution's
 package); without an index or numpy, requests simply run without context.
-`--no-rag` on `run`/`plan`/`chat` turns it off for one call. For edits,
-prefer the 7B model (`-m qwen2.5-coder:7b-instruct-q4_K_M`): with context
-it planned 5 of 6 test edits correctly, the 3B model none.
+`--no-rag` on `run`/`plan`/`chat` turns it off for one call. The 7B model
+planned 5 of 6 test edits correctly with context; the 3B model
+(`qwen2.5-coder:3b-instruct-q4_K_M`, for machines with little RAM) none.
 
 ## Running a task from another agent
 

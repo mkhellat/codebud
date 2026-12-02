@@ -257,7 +257,7 @@ def check_ollama_model_set() -> CheckResult:
     model = os.environ.get("OLLAMA_MODEL", "")
     if model:
         return True, f"OLLAMA_MODEL={model}", ""
-    hint = "Run: export OLLAMA_MODEL=qwen2.5-coder:3b-instruct-q4_K_M"
+    hint = "Run: export OLLAMA_MODEL=qwen2.5-coder:7b-instruct-q4_K_M"
     return False, "OLLAMA_MODEL is not set", hint
 
 

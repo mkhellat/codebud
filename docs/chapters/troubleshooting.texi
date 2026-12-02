@@ -45,7 +45,7 @@ Codebud stops with @samp{No model to plan with: OLLAMA_MODEL is not set}.
 
 @emph{Fix:} set @env{OLLAMA_MODEL} (or @code{model} in @file{config.toml}):
 @example
-export OLLAMA_MODEL=qwen2.5-coder:3b-instruct-q4_K_M
+export OLLAMA_MODEL=qwen2.5-coder:7b-instruct-q4_K_M
 @end example
 
 @noindent
@@ -67,7 +67,7 @@ ollama serve
 
 @emph{Fix:} pull it:
 @example
-ollama pull qwen2.5-coder:3b-instruct-q4_K_M
+ollama pull qwen2.5-coder:7b-instruct-q4_K_M
 @end example
 
 @item Cause: request timed out
