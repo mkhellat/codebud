@@ -174,7 +174,12 @@ rules (@code{AgentCore.confirmation_reason(step)}) in every round.
 @item
 @strong{Observations} (@code{loop.format_observations()}): one line per
 step, @samp{round @var{k}, step @var{n}: tool(target) -> status}, with its
-output indented; secrets masked; bounded by the turn's budget
+output indented.  The target is the step's path, command or query exactly
+as planned, on one line: a newline, tab or carriage return in it is
+written @samp{\n}, @samp{\t}, @samp{\r}, as in the plan's JSON, and
+nothing is cut (a small model copies what it sees: a command shortened to
+80 characters came back cut inside a quote, and one with its @samp{\n}
+squeezed to a space came back changed); secrets masked; bounded by the turn's budget
 (@code{loop.LoopBudget}: a number of rounds that run steps, a separate
 allowance (@code{wasted}, 3) for rounds that ran nothing because the plan
 was refused, invalid or unusable, and a share

@@ -28,6 +28,11 @@ a safety policy you can read and change.
   the pattern ..."), instead of "File not found" for a file of that
   name; a path with spaces is one pattern, and the message says that.
 
+  The model's observations and the conversation history show each
+  step's command, path or query exactly as planned (newlines written
+  \n), no longer cut to 80 characters with its spaces squeezed: a small
+  model copied the cut text into its next plan.
+
   The recommended model is qwen2.5-coder:7b-instruct-q4_K_M (16 GB of
   RAM); qwen2.5-coder:3b-instruct-q4_K_M is for machines with less.  The
   setup steps, codebud doctor's hint and the skill files name the 7B.
