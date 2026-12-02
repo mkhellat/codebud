@@ -24,16 +24,21 @@ def model_fact() -> str:
     return ""
 
 
-def identity_block() -> str:
+def identity_block(mode: str = "") -> str:
     """The preamble of every plain-text prompt: codebud, its model, the
-    project, how steps run."""
+    project, what may run and how. ``mode`` is the active agent mode; the
+    text is the same in every mode but full-auto."""
     from codebud.rag.indexer import project_root
 
     root = project_root()
     model = model_fact()
     running = f", running {model}" if model else ""
+    if mode == "full-auto":
+        programs = "run any program except what the full-auto policy stops"
+    else:
+        programs = "run allow-listed programs"
     return (
         f"You are Codebud, a local coding agent on this machine{running}, working in "
         f"the project {root.name} ({root}). You plan steps that read and write files "
-        "and run allow-listed programs; steps run without a shell."
+        f"and {programs}; steps run without a shell."
     )

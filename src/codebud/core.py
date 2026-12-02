@@ -230,6 +230,7 @@ class AgentCore:
                 history=self._history[:-1],
                 on_chunk=on_chunk,
                 context_block=context_block(self.last_context, tag=self.context_tag or None),
+                mode=self.safety.mode,
             )
         except LLMUnavailable as exc:
             return {"status": "llm_unavailable", "error": str(exc)}
@@ -255,6 +256,7 @@ class AgentCore:
                 history=self._history[:-1],
                 final=final,
                 on_chunk=on_chunk,
+                mode=self.safety.mode,
             )
         except LLMUnavailable as exc:
             return {"status": "llm_unavailable", "error": str(exc)}
@@ -289,6 +291,7 @@ class AgentCore:
                 draft,
                 history=self._history[:-1],
                 on_chunk=on_chunk,
+                mode=self.safety.mode,
             )
         except LLMUnavailable as exc:
             return {"status": "llm_unavailable", "error": str(exc)}
