@@ -25,7 +25,12 @@ planner round only. Such a note is the model's earlier text, not tool
 output, and a model echoes it, so the assess, final and review prompts
 never carry it, and a round after the next does not either.
 
-The turn stops on a reply or an answer; when the rounds budget is spent;
+Only a round whose steps ran spends the rounds budget. A round that ran
+nothing (a refused, invalid or unusable plan) spends a separate, fixed
+allowance (LoopBudget.wasted), so a refusal does not take the place of a
+round that would have read the files, and the loop still ends.
+
+The turn stops on a reply or an answer; when either budget is spent;
 or when a round's plan is identical to an earlier one of the same turn (no
 progress). In the last two cases one final answer call (same answer-shaped
 prompt, answer-only schema) answers from the observations it has.
@@ -117,7 +122,9 @@ _FIXED_TOKENS = 3000
 @dataclass(frozen=True)
 class LoopBudget:
     """How much one turn may use: model rounds that may run steps, the
-    share of the context window (num_ctx) the observations may take, and
+    rounds that ran nothing it tolerates besides (``wasted``: a refused,
+    invalid or unusable plan; such a round is not counted in ``rounds``),
+    the share of the context window (num_ctx) the observations may take, and
     whether a review pass checks the answer (codebud/effort.py has the
     levels).
 
@@ -129,6 +136,7 @@ class LoopBudget:
     """
 
     rounds: int = 3
+    wasted: int = 3
     output_share: float = 0.30
     review: bool = False
 
@@ -360,6 +368,11 @@ def _plan_key(steps: list[dict[str, Any]]) -> str:
     )
 
 
+def _ran_rounds(rounds: list[Round]) -> int:
+    """Rounds whose steps were run: the ones that spend ``budget.rounds``."""
+    return sum(1 for r in rounds if not r.refusal)
+
+
 def _something_ran(rounds: list[Round]) -> bool:
     return any(rec.get("status") in ("ok", "failed") for r in rounds for rec in r.records)
 
@@ -382,6 +395,10 @@ def run_turn(
     ``think(label, call)`` runs ``call(on_chunk)``, the model call, e.g.
     under a progress indicator labelled "round 2". ``notice(text)`` is
     told about a round whose plan did not run.
+
+    Only rounds whose steps ran count against ``budget.rounds``; a round
+    whose plan was refused, invalid or unusable counts against
+    ``budget.wasted``. The loop goes on while both have room.
     """
     if budget is None:
         from . import effort  # imported here: effort imports this module
@@ -429,7 +446,10 @@ def run_turn(
 
     seen: list[str] = []
     presented = False
-    while len(turn.rounds) < budget.rounds:
+    while (
+        _ran_rounds(turn.rounds) < budget.rounds
+        and len(turn.rounds) - _ran_rounds(turn.rounds) < budget.wasted
+    ):
         out = ask()
         status = out.get("status")
         if status == "reply":
@@ -463,7 +483,7 @@ def run_turn(
             if not _something_ran(turn.rounds):
                 return _finish(agent, turn, "stopped")
             break
-        if len(turn.rounds) >= budget.rounds:
+        if _ran_rounds(turn.rounds) >= budget.rounds:
             break  # the final call below is the assessment of the last round
         verdict = assess(final=False)
         if verdict.get("status") == "answer":

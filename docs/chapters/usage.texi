@@ -213,7 +213,10 @@ ends the turn; a ``missing'' note is added to what the next round, and only that
 (@samp{after round 1, still missing: @dots{}}), so the next plan goes for
 exactly that.  The spinner reads ``checking the results'' meanwhile.
 
-A turn has at most three rounds that run steps.  When they are used up,
+A turn has at most three rounds that run steps.  A round whose plan was
+refused, invalid or unusable ran nothing and does not use one of them; up
+to three such rounds are allowed besides, so the loop still ends.  When
+either is used up,
 or when the model plans exactly what it already ran (no progress), the
 model is asked once more, in the same shorter form, to answer from what it
 has and, only if the results lack something the request needs, to say what; it cannot plan then.
