@@ -236,7 +236,8 @@ way.  @command{plan} exits with status 1.
 A step that uses shell syntax (a pipe, a redirection, @code{&&}, @code{;})
 is refused too, because steps run without a shell; no allow-list entry
 helps.  Rephrase the request: one program per step, or let Codebud answer
-from one step's output.
+from one step's output.  Glob patterns such as @code{*.c} are not shell
+syntax: they are expanded (@pxref{The Sandbox}).
 
 Often the model knows the policy and declines by itself (``This request
 cannot be fulfilled with the available tools''); then nothing was blocked,
