@@ -6,7 +6,7 @@ documentation audit.
 """
 
 from codebud.cli import doctor
-from codebud.tools.file_io import FileWriteTool
+from codebud.tools.file_io import FileReadTool, FileWriteTool
 
 
 def test_file_write_to_a_bare_filename(tmp_path, monkeypatch):
@@ -15,6 +15,16 @@ def test_file_write_to_a_bare_filename(tmp_path, monkeypatch):
     result = FileWriteTool().run({"path": "hello.py", "content": "print('hi')\n"})
     assert result["returncode"] == 0, result["stderr"]
     assert (tmp_path / "hello.py").read_text() == "print('hi')\n"
+
+
+def test_file_read_errors_name_the_path(tmp_path, monkeypatch):
+    """The file is opened through a descriptor; the error used to read
+    "[Errno 21] Is a directory: 3", the descriptor's number."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "alpha").mkdir()
+    result = FileReadTool().run({"path": "alpha"})
+    assert result["returncode"] == 1
+    assert result["stderr"] == "alpha is a directory"
 
 
 def _meminfo(tmp_path, monkeypatch, available_kb):
