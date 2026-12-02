@@ -380,12 +380,19 @@ or reply is returned (a plan that fails validation comes back as
 show to the model).
 
 @item
-If parsing fails, @code{plan_error} is returned: ``the model's output was
-not a complete plan (cut off after N characters)''.  There is no retry
-with a shorter prompt: such a prompt has no history, observations or
-project, and a model given it invents placeholder plans.  Output that is
-invalid JSON nowadays mostly means output that was cut off.  The loop
-records the round with this text, so the model sees it next time.
+If parsing fails, @code{plan_error} is returned with what happened:
+``the model's output stopped after N characters, not a complete plan:
+@var{why}'', where @var{why} is what stopped it (@code{llm_stub.last_end()}:
+Ollama's own error, such as @samp{prediction aborted, token repeat limit
+reached}; the output limit; the time limit), or ``the model's output was
+not valid JSON (N characters)'' when it ended normally.  The schema does
+not prevent the first: a model that closes the JSON inside a string it
+never closed (traced: @samp{'@}@}} where @samp{'"@}@}} was needed) writes
+characters that are legal inside the string, cannot end there, and
+repeats until Ollama aborts.  There is no retry with a shorter prompt:
+such a prompt has no history, observations or project, and a model given
+it invents placeholder plans.  The loop records the round with this text,
+so the model sees it next time.
 @end enumerate
 
 An empty LLM response is a @code{plan_error: "LLM returned empty output"}

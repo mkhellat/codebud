@@ -121,7 +121,7 @@ def test_unusable_output_in_round_one_and_two_is_a_plan_error(planner, monkeypat
         calls.clear()
         result = planner.generate_plan("x", observations=obs)
         assert result["status"] == "plan_error"
-        assert "cut off after 15 characters" in result["error"]
+        assert "not valid JSON (15 characters)" in result["error"]
         assert len(calls) == 1
         assert "OUTPUT ONLY VALID JSON" not in calls[0]
 
