@@ -128,7 +128,10 @@ def step_target(step: dict[str, Any]) -> str:
             shown += f" ({len(args.get('content', '') or '')} bytes)"
         return visible(shown)
     if tool == "command":
-        cmd = visible(args.get("cmd", ""))
+        from codebud.globbing import shown as expansion
+
+        # A step whose glob patterns were expanded: pattern  ->  expansion.
+        cmd = visible(expansion(step) or args.get("cmd", ""))
         return cmd + ("  [network]" if args.get("network") else "")
     if tool == "web_search":
         return visible(f'query: "{args.get("query", "")}"')

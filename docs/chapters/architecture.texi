@@ -139,7 +139,9 @@ sees it in the next round --- whatever the reason was.
 the registered checks (an engagement's scope guard and fence, integrity
 pinning) and the evidence recorder, then calls
 @code{ToolRegistry.get(tool_name).run(args)}; @code{command} steps go to
-@code{Sandbox.run_command(cmd)}, without a shell.  @code{MemoryStore}
+@code{Sandbox.run_command(cmd)}, without a shell.  A command's glob
+patterns are expanded first (@file{globbing.py}), so every check above
+and the sandbox see the same expanded words.  @code{MemoryStore}
 records each step.  After the first step that fails or is refused, the
 steps that only read (@code{is_harmless}) still run; the others are
 recorded as not run, with the reason (@samp{not run (step 1 failed)}).
@@ -696,6 +698,7 @@ src/codebud/                   the package
 ├── settings.py        every setting: environment, config.toml, defaults
 ├── fsutil.py          atomic_write_text/bytes(), private_dir(), create_private()
 ├── gitsafe.py         run git without the repository running programs
+├── globbing.py        expand a command's glob patterns, POSIX-style, no shell
 ├── crypto.py          age encryption at rest: passphrase-sealed key
 ├── integrity.py       pinned manifest: model digests, binary hashes
 ├── encrypt_existing.py  encrypt older plaintext; originals backed up

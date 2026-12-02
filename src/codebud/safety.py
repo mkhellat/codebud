@@ -19,6 +19,9 @@ The safety engine is consulted by:
 - core.py (final plan validation)
 - executor.py (may_execute(), right before each step runs)
 
+Planning judges a command as written; right before it runs, it is judged
+again with its glob patterns expanded (globbing.py), the argv that runs.
+
 It does NOT:
 - execute commands
 - modify plans
@@ -32,7 +35,7 @@ import re
 import shlex
 from typing import Any
 
-from . import autopolicy, forensic, privacy
+from . import autopolicy, forensic, globbing, privacy
 from .modes import DEFAULT_MODE, step_allowed
 
 # The policy in effect -- yours, adjusted by the project's -- comes from
@@ -702,14 +705,17 @@ class SafetyEngine:
         """In full-auto mode, why ``step`` is stopped by a soft deny that
         neither the request nor an approval cleared (the user may still
         approve it); None otherwise, and in every other mode."""
+        step = globbing.preview(step)
         if self.mode != "full-auto" or self.refusal_reason(step, soft=False):
             return None
         verdict = self.auto.blocking(step)
         return verdict.message() if verdict else None
 
     def approve(self, step: dict[str, Any]) -> None:
-        """The user approved ``step`` for this turn (full-auto soft deny)."""
-        self.auto.approve(step)
+        """The user approved ``step`` for this turn (full-auto soft deny):
+        its expansion as it is now; if a pattern matches other paths when
+        the step runs, the approval does not apply."""
+        self.auto.approve(globbing.preview(step))
 
     def begin_turn(self, request: str) -> None:
         """A new user request: what a soft deny's target must be named in."""
@@ -738,6 +744,7 @@ class SafetyEngine:
         """
         if step.get("tool") != "command":
             return False
+        step = globbing.preview(step)
         words = _split(step.get("args", {}).get("cmd", ""))
         return bool(words) and any(_starts_with_words(words, e) for e in self.powerful_commands)
 
@@ -752,6 +759,7 @@ class SafetyEngine:
         always, by refusal_reason() at execution.
         """
         tool = step.get("tool")
+        step = globbing.preview(step)
         if _registered(_STEP_NOTICES, step):
             return False
         if tool == "file_read":
@@ -768,6 +776,7 @@ class SafetyEngine:
         Powerful commands run code or change files; egress steps (web
         search) send data off the machine.
         """
+        step = globbing.preview(step)
         notice = _registered(_STEP_NOTICES, step)
         if notice:
             return notice
@@ -783,10 +792,16 @@ class SafetyEngine:
         """Check, right before execution, that ``step`` may run in this mode.
 
         Re-validating here means a plan made in one mode cannot run after
-        switching to a stricter one. Returns (allowed, reason).
+        switching to a stricter one. A command is judged with its glob
+        patterns expanded (globbing.py; the Executor expands it before
+        asking, so this is the argv that runs). Returns (allowed, reason).
         """
         if self.mode == "plan":
             return False, "plan mode: steps are never executed (switch with /mode ask)"
+        try:
+            step = globbing.expand_step(step)
+        except (globbing.GlobError, OSError) as exc:
+            return False, f"refused: {exc}"
         reason = self.refusal_reason(step)
         if reason:
             return False, f"refused by the safety policy: {reason}"

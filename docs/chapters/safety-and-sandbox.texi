@@ -508,9 +508,11 @@ The command is judged on its parsed words, so spacing and option order do
 not matter (@code{rm -fr /}, @code{rm  -rf /}), and wrapper commands are
 looked through (@command{sudo}, @command{env @var{X}=@var{y}},
 @command{timeout 5}, @command{nice}, @dots{}).  Steps run without a shell,
-so nothing is expanded: @code{rm -rf ~} or @code{rm -rf *} names a file
-literally called @file{~} or @file{*}, and there is no shell to run a fork
-bomb in.  A refused step returns @code{returncode=1} and a @code{stderr}
+so there is no tilde or variable expansion (@code{rm -rf ~} names a file
+literally called @file{~}) and no shell to run a fork bomb in.  Glob
+patterns are expanded (see below), and the backstop judges the
+expansion: @code{rm -rf /*} is refused because it expands to
+@file{/bin}, @file{/etc}, @dots{}  A refused step returns @code{returncode=1} and a @code{stderr}
 message without touching anything.  This is a backstop for the worst
 cases, not a sandbox: what isolation and the allow-list do not prevent,
 it does not either (@pxref{What Is Not Protected}).
@@ -533,9 +535,48 @@ words include a standalone shell operator (@code{|}, @code{&&},
 @code{;}, @code{>}, @code{2>&1}, @code{<}, @dots{}) or a command
 substitution (@code{$(@dots{})}, backticks) is refused, with the reason
 that steps run without a shell.  Pipes, redirection, @code{&&},
-@code{;}, command substitution and globbing are not interpreted: use one
+@code{;} and command substitution are not interpreted: use one
 program per step and its own options.  A word that merely contains such
 a character, like @code{grep 'a|b'}, is an ordinary argument.
+
+@cindex globbing
+@cindex glob patterns
+@strong{Glob patterns} are expanded the way a POSIX shell expands them,
+without a shell (@file{src/codebud/globbing.py}).  An unquoted word with
+@code{*}, @code{?} or @code{[@dots{}]} becomes the paths it matches,
+sorted, relative to the working directory: @code{ls -d */} lists the
+directories, @code{wc -l src/*.py} counts each Python file.  A quoted
+pattern (@code{'*.c'}, @code{"*.c"}, @code{\*.c}) is passed as it is, and
+so is a pattern that matches nothing (as in @command{bash} without
+@code{nullglob}).  A file whose name starts with a dot is matched only by
+a pattern that starts with a dot; @code{**} is @code{*} (no
+@code{globstar}).  There is no brace, tilde or variable expansion.  A
+command with shell syntax is refused as written, not expanded.  Nothing
+inside a directory that isolation hides from steps (@file{~/.ssh},
+@file{~/.gnupg}, @dots{}) is matched: the expansion is done outside the
+step's isolation and must not name your secrets for it.
+
+The expansion is done once per step, right before it runs, and replaces
+the step's command: the safety policy (the allow-list, the always-refused
+arguments, the catastrophic backstop), the full-auto policy, an
+engagement's scope check, the evidence log and the sandbox all see,
+judge and run the expanded words, never the pattern.  @code{rm *.log}
+is judged as @code{rm a.log b.log}, so in full-auto mode it is stopped
+like any deletion of pre-existing files; @code{find *} in a directory
+holding a file called @file{-delete} is refused like @code{find -delete}.
+Planning judges the command as written; the step is judged again,
+expanded, before it runs.  The step's header shows both:
+
+@example
+Step 1 — command: count the directories
+  ls -d */  ->  ls -d abdul/ prof/ zz/
+@end example
+
+@noindent
+A long expansion is shown cut short, with its number of words; a
+pattern that expands to more than 10,000 words is refused.  A soft deny
+the user approves covers the expansion shown: if the pattern matches
+other paths when the step runs, it is asked about again.
 
 @strong{Isolation.}  At privacy level @code{private} (the default) and
 @code{locked}, every command runs isolated with bubblewrap: no network
