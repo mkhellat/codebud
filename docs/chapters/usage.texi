@@ -216,7 +216,7 @@ exactly that.  The spinner reads ``checking the results'' meanwhile.
 A turn has at most three rounds that run steps.  When they are used up,
 or when the model plans exactly what it already ran (no progress), the
 model is asked once more, in the same shorter form, to answer from what it
-has and to say what it could not find out; it cannot plan then.
+has and, only if the results lack something the request needs, to say what; it cannot plan then.
 
 Approval follows the mode (@pxref{Agent Modes}): in @code{ask} mode you
 approve the turn's first plan as before, step by step; later rounds of the

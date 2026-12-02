@@ -333,7 +333,10 @@ ANSWER_SCHEMA: dict = ASSESS_SCHEMA["anyOf"][0]
 ASSESS_INSTRUCTION = (
     "From these results, either answer the request, or say what is still missing to answer it."
 )
-ANSWER_INSTRUCTION = "Answer the request from these results now; say what you could not find out."
+ANSWER_INSTRUCTION = (
+    "Answer the request from these results now; "
+    "if the results do not hold something the request needs, say what."
+)
 
 
 def call_llm_assess(
