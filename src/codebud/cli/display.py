@@ -145,6 +145,17 @@ def step_target(step: dict[str, Any]) -> str:
     return ""
 
 
+def sequence_note(step: dict[str, Any]) -> str:
+    """``part 2 of 2 of `a && b` (after &&)`` for a step split from a
+    planned sequence (cmdline.split_sequences), or ""."""
+    seq = step.get("sequence")
+    if not isinstance(seq, dict):
+        return ""
+    after = f" (after {seq['after']})" if seq.get("after") else ""
+    cmd = visible(str(seq.get("cmd", "")))
+    return f"part {seq.get('part')} of {seq.get('parts')} of `{cmd}`{after}"
+
+
 def print_round(number: int, plan: dict[str, Any], *, verbose: bool = False) -> None:
     """Print a later round's plan of a turn: like print_plan, headed
     "Round N (K steps)"."""
@@ -167,6 +178,9 @@ def print_plan(plan: dict[str, Any], *, verbose: bool = False, title: str = "Pla
         target = step_target(step)
         if target:
             _err(f"       {target}")
+        split = sequence_note(step)
+        if split:
+            _err(f"       {_DIM}{split}{_RESET}")
         if verbose:
             args = step.get("args", {})
             for k, v in args.items():
@@ -183,6 +197,19 @@ def print_step_header(index: int, step: dict[str, Any]) -> None:
     target = step_target(step)
     if target:
         _err(f"  {target}")
+    split = sequence_note(step)
+    if split:
+        _err(f"  {_DIM}{split}{_RESET}")
+    if tool == "command":
+        from codebud.cmdline import stage_steps
+
+        # A pipeline: the programs that run, each checked on its own.
+        stages = stage_steps(step)
+        if len(stages) > 1:
+            for stage in stages:
+                where = stage["pipeline"]
+                cmd = visible(stage["args"]["cmd"])
+                _err(f"  {_DIM}stage {where['stage']}/{where['stages']}:{_RESET} {cmd}")
     if tool == "patch":
         for line in visible(step.get("args", {}).get("patch", ""), one_line=False).splitlines():
             _err(f"  {_DIM}|{_RESET} {line}")
@@ -212,6 +239,9 @@ def print_step_result(result: dict[str, Any], *, verbose: bool = False, full: bo
         color = _RED
         mark = f"exit {rc}"
     summary = f"{color}{mark}{_RESET}"
+    stages = result.get("pipestatus")
+    if isinstance(stages, list) and len(stages) > 1:  # a pipeline: every stage's status
+        summary += f" (stages: {' '.join(map(str, stages))})"
     if stdout:
         summary += f", {lines} line{'s' if lines != 1 else ''} stdout"
     if stderr and rc == 0:

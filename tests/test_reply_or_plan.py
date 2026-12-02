@@ -89,14 +89,14 @@ def test_an_echo_only_plan_is_a_plan(planner, answers):
     assert len(answers["prompts"]) == 1
 
 
-def test_a_pipe_plan_is_refused_once_with_its_plan(planner, answers):
+def test_a_shell_plan_is_refused_once_with_its_plan(planner, answers):
     """The refusal (whatever its reason) goes to the turn loop, which shows
     it to the model in the next round; the planner does not retry it."""
-    answers["queue"] = [_plan("ls | wc -l"), _plan("ls")]
+    answers["queue"] = [_plan("ls > out.txt"), _plan("ls")]
     result = planner.generate_plan("count")
     assert result["status"] == "plan_refused"
-    assert "`|`" in result["error"]
-    assert result["plan"] == _plan("ls | wc -l")["plan"]
+    assert "`>`" in result["error"]
+    assert result["plan"] == _plan("ls > out.txt")["plan"]
     assert len(answers["prompts"]) == 1
 
 

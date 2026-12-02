@@ -13,8 +13,10 @@ pattern component that starts with a dot. ``**`` is ``*`` (POSIX sh, no
 globstar). Patterns are relative to the working directory.
 
 What a shell would also do and this does not: brace expansion, tilde and
-variable expansion. A command with shell syntax (a pipe, a redirection,
-...) is not expanded at all: the safety engine refuses it as it is.
+variable expansion. Each stage of a pipeline (a | b, cmdline.py) is
+expanded as a command of its own. A command (or stage) with other shell
+syntax (a redirection, &&, ...) is not expanded at all: the safety engine
+refuses it as it is.
 Nothing inside a directory isolation hides from steps (~/.ssh, ...) is
 matched: the expansion runs outside the step's isolation.
 
@@ -169,8 +171,23 @@ def _unseen(cwd: str | None):
 def expand_command(cmd: str, cwd: str | None = None) -> str:
     """``cmd`` with its patterns expanded, quoted for shlex.split; ``cmd``
     itself if nothing was expanded, if it cannot be parsed or if it uses
-    shell syntax (the safety engine refuses it as written). Raises
+    shell syntax (the safety engine refuses it as written). The stages of
+    a pipeline are expanded one by one and joined with `` | ``; a ``|``
+    in an expanded word is quoted, so the stages stay the same. Raises
     GlobError like expand_argv."""
+    from codebud import cmdline
+
+    parts = cmdline.stages(cmd)
+    if len(parts) == 1:
+        return _expand_one(cmd, cwd)
+    expanded = [_expand_one(part, cwd) for part in parts]
+    if expanded == parts:
+        return cmd
+    return " | ".join(expanded)
+
+
+def _expand_one(cmd: str, cwd: str | None) -> str:
+    """expand_command() for one command (a pipeline's stage)."""
     from codebud.safety import _shell_token
 
     if _shell_token(cmd) is not None:
