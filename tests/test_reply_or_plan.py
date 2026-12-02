@@ -47,7 +47,7 @@ def answers(monkeypatch):
     """Queue model answers (dicts, dumped as JSON); record the prompts."""
     state = {"queue": [], "prompts": []}
 
-    def fake_call(prompt, on_chunk=None, schema=None):
+    def fake_call(prompt, on_chunk=None, schema=None, max_tokens=None):
         state["prompts"].append(prompt)
         return json.dumps(state["queue"].pop(0))
 
@@ -113,7 +113,7 @@ def test_json_retry_then_pipe_is_refused_without_a_third_call(planner, monkeypat
     calls = []
     outputs = ["not json", json.dumps(_plan("ls | wc")), json.dumps(_plan("ls"))]
 
-    def fake_call(prompt, on_chunk=None, schema=None):
+    def fake_call(prompt, on_chunk=None, schema=None, max_tokens=None):
         calls.append(prompt)
         return outputs.pop(0)
 
@@ -128,7 +128,7 @@ def test_no_json_retry_once_there_are_observations(planner, monkeypatch):
     model."""
     calls = []
 
-    def fake_call(prompt, on_chunk=None, schema=None):
+    def fake_call(prompt, on_chunk=None, schema=None, max_tokens=None):
         calls.append(prompt)
         return "prose, not JSON"
 
