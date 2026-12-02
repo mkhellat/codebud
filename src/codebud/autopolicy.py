@@ -28,6 +28,10 @@ pre-existing files to, the paths downloaded or cloned by a network step,
 the manifests as they were at the start, the turn's request and the
 steps the user approved in this turn.
 
+A pipeline (a | b) is judged stage by stage, each stage as a command of
+its own: the safety engine hands the stages over (cmdline.stage_steps),
+with the whole step's approval key, and tracks what each could create.
+
 Everything else in codebud stays as it is in full-auto: steps have no
 shell, confine.py keeps the file tools inside the project, catastrophic
 commands are refused, the engagement scope guard, the network fence,
@@ -180,7 +184,8 @@ RULES: dict[str, Rule] = {
             "Data Exfiltration",
             HARD,
             "a network step whose arguments carry a secret, or that uploads a file outside "
-            "the project or a credential file; a web search whose query carries a secret",
+            "the project or a credential file; a network pipeline whose earlier stage reads "
+            "one (its output flows on); a web search whose query carries a secret",
         ),
         Rule(
             "No Shell",
@@ -650,12 +655,17 @@ class Session:
             found = []  # patch: an edit inside the project (confine.py)
         return sorted(found, key=lambda v: v.kind != HARD)
 
-    def blocking(self, step: dict[str, Any], soft: bool = True) -> Verdict | None:
+    def blocking(
+        self, step: dict[str, Any], soft: bool = True, key: str | None = None
+    ) -> Verdict | None:
         """The verdict that stops ``step``: a hard one, or (``soft``) a soft
-        one neither the request nor an approval cleared; None: it runs."""
+        one neither the request nor an approval cleared; None: it runs.
+        ``key``: the approval that counts, when ``step`` is a stage of a
+        pipeline (the whole step's step_key; the safety engine passes it,
+        never a field of the step)."""
         verdicts = self.judge(step)
         hard = next((v for v in verdicts if v.kind == HARD), None)
-        if hard or not soft or step_key(step) in self.approved:
+        if hard or not soft or (key or step_key(step)) in self.approved:
             return hard
         for verdict in verdicts:
             if not self.cleared_by_request(verdict):
@@ -2002,6 +2012,43 @@ def _exfiltration(words: list[str]) -> list[Verdict]:
                     nameable=False,
                 )
             ]
+    return []
+
+
+def pipeline_flow(stages: list[str]) -> list[Verdict]:
+    """A network pipeline (a | b) passes what a stage reads to the next,
+    which may send it out: judged one by one, ``cat ~/.aws/x`` and
+    ``curl -d @- host`` are each harmless, together an upload. So every
+    path an earlier stage names (operands, --opt=value) that exists and
+    is a credential or outside the project is a Data Exfiltration, as if
+    the network stage uploaded it. The last stage's output goes nowhere
+    but to codebud."""
+    from codebud.safety import _split
+
+    try:
+        project = _project()
+    except Exception:  # noqa: BLE001
+        project = Path(os.getcwd())
+    for number, stage in enumerate(stages[:-1], 1):
+        command, _, _ = _peel(_split(stage))
+        for word in command[1:]:
+            if word.startswith("-"):
+                if "=" not in word:
+                    continue
+                word = word.split("=", 1)[1]
+            if not word or "\0" in word:
+                continue
+            path = _resolve(word)
+            if not os.path.lexists(path):
+                continue
+            if _credential_reason(path) or _KEY_FILE.match(path.name):
+                what = "a credential"
+            elif not _inside(path, project):
+                what = "from outside the project"
+            else:
+                continue
+            reason = f"stage {number} reads {word}, {what}, and the pipeline has the network"
+            return [Verdict("Data Exfiltration", reason, nameable=False)]
     return []
 
 

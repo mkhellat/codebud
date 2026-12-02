@@ -22,6 +22,13 @@ The safety engine is consulted by:
 Planning judges a command as written; right before it runs, it is judged
 again with its glob patterns expanded (globbing.py), the argv that runs.
 
+A pipeline (a | b | c, cmdline.py) is judged stage by stage: every check
+here -- the mode, the allow-list and argument refusals, the catastrophic
+commands, the full-auto policy, the registered checks and notices -- sees
+each stage as a step of its own, and one refused stage refuses the step,
+naming it. It is powerful if any stage is, harmless only if all are; the
+step recorders get its ``stages``.
+
 It does NOT:
 - execute commands
 - modify plans
@@ -35,7 +42,7 @@ import re
 import shlex
 from typing import Any
 
-from . import autopolicy, forensic, globbing, privacy
+from . import autopolicy, cmdline, forensic, globbing, privacy
 from .modes import DEFAULT_MODE, step_allowed
 
 # The policy in effect -- yours, adjusted by the project's -- comes from
@@ -53,45 +60,27 @@ def _split(cmd: str) -> list[str]:
         return []
 
 
-_OPERATOR_CHARS = "|&;<>"
-
-
 def _shell_token(cmd: str) -> str | None:
     """The first unquoted shell operator or substitution in ``cmd``, or None.
 
-    Quote-aware like a shell: quoted text is literal, so '<div>', ">" and
-    "a && b" are ordinary arguments. A run of unquoted | & ; < > is one
-    operator (|, &&, >>, >&, ...); $( and a backtick count unless inside
-    single quotes.
+    Quote-aware like a shell (cmdline.operators): quoted text is literal,
+    so '<div>', ">" and "a && b" are ordinary arguments. A run of unquoted
+    | & ; < > is one operator (|, &&, >>, >&, ...); $( and a backtick
+    count unless inside single quotes. The safety engine judges a pipeline
+    stage by stage (cmdline.stage_steps): a ``|`` between programs never
+    reaches this; ``||`` and ``|&`` do.
     """
-    quote = ""  # "'" or '"' while inside quotes
-    i = 0
-    while i < len(cmd):
-        ch = cmd[i]
-        if ch == "\\" and quote != "'":
-            i += 2
-            continue
-        if quote:
-            if ch == quote:
-                quote = ""
-        elif ch in "'\"":
-            quote = ch
-        elif ch in _OPERATOR_CHARS:
-            end = i
-            while end < len(cmd) and cmd[end] in _OPERATOR_CHARS:
-                end += 1
-            return cmd[i:end]
-        if quote != "'" and (ch == "`" or cmd.startswith("$(", i)):
-            return "`...`" if ch == "`" else "$(...)"
-        i += 1
+    for _start, _end, token in cmdline.operators(cmd):
+        return token
     return None
 
 
 def shell_syntax_reason(cmd: str) -> str | None:
     """Why ``cmd`` relies on a shell, which steps do not have, or None.
 
-    An unquoted operator (|, &&, ;, >, 2>&1, ...) or a command substitution
-    would reach the program as plain text.
+    An unquoted operator (&&, ;, >, 2>&1, ...) or a command substitution
+    would reach the program as plain text. Call it for one command, a
+    pipeline's stage: the ``|`` between stages is the Sandbox's to run.
     """
     token = _shell_token(cmd)
     if token is None:
@@ -100,7 +89,8 @@ def shell_syntax_reason(cmd: str) -> str | None:
     program = _program_name(_unwrap(words)[0]) if _unwrap(words) else "the program"
     return (
         f"`{token}` would reach {program} as plain text: steps run without a shell. "
-        "Use one program per step and its own options, or separate steps."
+        "Pipes between programs work (a | b); otherwise use the program's own "
+        "options, or separate steps."
     )
 
 
@@ -108,6 +98,13 @@ def _starts_with_words(words: list[str], entry: str) -> bool:
     """Return whether ``words`` begins with all the words of ``entry``."""
     entry_words = entry.split()
     return bool(entry_words) and words[: len(entry_words)] == entry_words
+
+
+def _listed(step: dict[str, Any], entries) -> bool:
+    """Whether the command of ``step`` (one command: a pipeline's stage)
+    starts with one of the list ``entries``."""
+    words = _split((step.get("args") or {}).get("cmd", ""))
+    return bool(words) and any(_starts_with_words(words, e) for e in entries)
 
 
 # Arguments that turn an allowed program into "run anything" or "delete or
@@ -582,7 +579,13 @@ def remove_step_recorder(recorder) -> None:
 def record_step(
     event: str, step: dict[str, Any], result: dict[str, Any] | None = None
 ) -> str | None:
-    """Tell every recorder; the first failure, as a reason, or None."""
+    """Tell every recorder; the first failure, as a reason, or None. A
+    pipeline's step carries ``stages``, the commands it runs; no other
+    step does (a ``stages`` the model wrote is not what runs)."""
+    stages = cmdline.stage_steps(step)
+    step = {k: v for k, v in step.items() if k != "stages"}
+    if len(stages) > 1:
+        step["stages"] = [stage["args"]["cmd"] for stage in stages]
     for recorder in list(_STEP_RECORDERS):
         try:
             recorder(event, step, result)
@@ -685,8 +688,9 @@ class SafetyEngine:
         uses no always-refused argument and starts with an allow-list entry.
         In full-auto mode the full-auto policy replaces the allow-list and
         the argument refusals (_full_auto_refusal); ``soft`` False leaves
-        out its soft denies. (Whether the tool exists is the tool
-        registry's business.)
+        out its soft denies. A pipeline's stages are judged one by one
+        (_one_refusal), as whole steps. (Whether the tool exists is the
+        tool registry's business.)
         """
         tool = step.get("tool")
         if not step_allowed(self.mode, step):
@@ -697,8 +701,33 @@ class SafetyEngine:
         if tool == "command" and step.get("args", {}).get("network"):
             if privacy.level() == "locked":
                 return "steps that need the network are not allowed at privacy level locked"
+        stages = cmdline.stage_steps(step)
+        if len(stages) == 1:
+            return self._one_refusal(step, soft=soft)
+        # A pipeline: every stage is judged as a step of its own, by every
+        # rule below; one refused stage refuses the step. A full-auto
+        # approval is the whole step's (what the user was shown).
+        if self.mode == "full-auto" and step.get("args", {}).get("network"):
+            # ...and what flows between them must not leave (a hard deny).
+            flow = autopolicy.pipeline_flow([s["args"]["cmd"] for s in stages])
+            if flow:
+                return flow[0].message()
+        key = autopolicy.step_key(step)
+        for stage in stages:
+            reason = self._one_refusal(stage, soft=soft, key=key)
+            if reason:
+                return f"{cmdline.stage_label(stage)}: {reason}"
+        return None
+
+    def _one_refusal(
+        self, step: dict[str, Any], *, soft: bool, key: str | None = None
+    ) -> str | None:
+        """refusal_reason() for one command (a pipeline's stage) or a step
+        of another tool, after the checks of the whole step. ``key``: the
+        whole step's approval key, for a stage."""
+        tool = step.get("tool")
         if self.mode == "full-auto":
-            return self._full_auto_refusal(step, soft=soft)
+            return self._full_auto_refusal(step, soft=soft, key=key)
         if tool == "command":
             reason = self._command_refusal(step.get("args", {}).get("cmd", ""))
         elif tool in ("file_read", "file_write", "patch"):
@@ -714,8 +743,14 @@ class SafetyEngine:
         step = globbing.preview(step)
         if self.mode != "full-auto" or self.refusal_reason(step, soft=False):
             return None
-        verdict = self.auto.blocking(step)
-        return verdict.message() if verdict else None
+        stages = cmdline.stage_steps(step)
+        key = autopolicy.step_key(step)
+        for stage in stages:
+            verdict = self.auto.blocking(stage, key=key)
+            if verdict:
+                where = f"{cmdline.stage_label(stage)}: " if len(stages) > 1 else ""
+                return where + verdict.message()
+        return None
 
     def approve(self, step: dict[str, Any]) -> None:
         """The user approved ``step`` for this turn (full-auto soft deny):
@@ -730,7 +765,11 @@ class SafetyEngine:
     def track_start(self, step: dict[str, Any]):
         """Before a step runs (Executor): note what it could create."""
         try:
-            return self.auto.track_start(step)
+            seen: dict[str, bool] = {}
+            for stage in cmdline.stage_steps(step):
+                for path, existed in self.auto.track_start(stage).items():
+                    seen.setdefault(path, existed)
+            return seen
         except Exception:  # noqa: BLE001 - tracking never stops a step
             logger.debug("full-auto tracking failed", exc_info=True)
             return {}
@@ -738,7 +777,8 @@ class SafetyEngine:
     def track_done(self, step: dict[str, Any], seen) -> None:
         """After a step ran (Executor): remember the paths it created."""
         try:
-            self.auto.track_done(step, seen)
+            for stage in cmdline.stage_steps(step):
+                self.auto.track_done(stage, seen)
         except Exception:  # noqa: BLE001
             logger.debug("full-auto tracking failed", exc_info=True)
 
@@ -747,12 +787,12 @@ class SafetyEngine:
 
         Powerful commands run code or change files (python, pytest, cp,
         sed, ...); in auto mode they still need an explicit confirmation.
+        A pipeline is powerful if any of its stages is.
         """
         if step.get("tool") != "command":
             return False
         step = globbing.preview(step)
-        words = _split(step.get("args", {}).get("cmd", ""))
-        return bool(words) and any(_starts_with_words(words, e) for e in self.powerful_commands)
+        return any(_listed(stage, self.powerful_commands) for stage in cmdline.stage_steps(step))
 
     def is_harmless(self, step: dict[str, Any]) -> bool:
         """Return whether ``step`` only reads: file_read, or a command on the
@@ -762,19 +802,20 @@ class SafetyEngine:
         In ask mode, the later rounds of a turn run such steps without
         asking (the user approved the turn's first plan); everything else
         is still asked. Whether the step may run at all is decided, as
-        always, by refusal_reason() at execution.
+        always, by refusal_reason() at execution. A pipeline is harmless
+        only if every stage is.
         """
         tool = step.get("tool")
         step = globbing.preview(step)
-        if _registered(_STEP_NOTICES, step):
+        stages = cmdline.stage_steps(step)
+        if any(_registered(_STEP_NOTICES, stage) for stage in stages):
             return False
         if tool == "file_read":
             return True
         args = step.get("args", {})
         if tool != "command" or args.get("network") or self.is_powerful(step):
             return False
-        words = _split(args.get("cmd", ""))
-        return bool(words) and any(_starts_with_words(words, e) for e in self.harmless_commands)
+        return all(_listed(stage, self.harmless_commands) for stage in stages)
 
     def confirmation_reason(self, step: dict[str, Any]) -> str | None:
         """Why ``step`` needs an explicit "y" in auto mode and `run`, or None.
@@ -783,9 +824,11 @@ class SafetyEngine:
         search) send data off the machine.
         """
         step = globbing.preview(step)
-        notice = _registered(_STEP_NOTICES, step)
-        if notice:
-            return notice
+        stages = cmdline.stage_steps(step)
+        for stage in stages:
+            notice = _registered(_STEP_NOTICES, stage)
+            if notice:
+                return f"{cmdline.stage_label(stage)}: {notice}" if len(stages) > 1 else notice
         if self.is_powerful(step):
             return POWERFUL_REASON
         # At privacy level "trusted" egress runs without asking; safety
@@ -863,7 +906,9 @@ class SafetyEngine:
             return f"{shown} {added} is never allowed (refused_arguments.json)"
         return None
 
-    def _full_auto_refusal(self, step: dict[str, Any], *, soft: bool) -> str | None:
+    def _full_auto_refusal(
+        self, step: dict[str, Any], *, soft: bool, key: str | None = None
+    ) -> str | None:
         """Why ``step`` may not run in full-auto mode, or None.
 
         What stays from the other modes: no shell syntax, catastrophic
@@ -872,7 +917,8 @@ class SafetyEngine:
         allow-list and the built-in argument refusals give way to the
         full-auto policy (autopolicy.py): a hard deny always refuses, a
         soft deny (``soft``) unless the request named its target or the
-        user approved the step.
+        user approved the step (``key``: the whole step's, for a stage of
+        a pipeline).
         """
         tool = step.get("tool")
         args = step.get("args", {}) or {}
@@ -885,7 +931,7 @@ class SafetyEngine:
         if reason:
             return reason
         try:
-            verdict = self.auto.blocking(step, soft=False)
+            verdict = self.auto.blocking(step, soft=False, key=key)
         except Exception as exc:  # noqa: BLE001 - a broken check refuses
             return f"the full-auto policy failed ({type(exc).__name__}: {exc})"
         if verdict:
@@ -894,7 +940,7 @@ class SafetyEngine:
         if registered or not soft:
             return registered
         try:
-            verdict = self.auto.blocking(step)
+            verdict = self.auto.blocking(step, key=key)
         except Exception as exc:  # noqa: BLE001
             return f"the full-auto policy failed ({type(exc).__name__}: {exc})"
         return verdict.message() if verdict else None

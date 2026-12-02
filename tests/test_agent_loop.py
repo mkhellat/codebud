@@ -207,14 +207,14 @@ def test_a_real_step_runs_through_the_executor(agent, model, tmp_path):
 
 def test_a_refused_plan_is_an_observation_the_model_corrects(agent, model):
     _stub_executor(agent)
-    model["queue"] = [_plan("ls | wc -l"), _plan("ls")]
+    model["queue"] = [_plan("ls > out.txt"), _plan("ls")]
     model["assess"] = [_answer("3 files.")]
     turn, _runner, notices = _turn(agent)
     assert turn.reply == "3 files."
     assert agent.ran == ["ls"]  # the refused plan never ran
     second = model["prompts"][1]
-    assert "round 1: plan not run: The safety policy refused step 1 (ls | wc -l)" in second
-    assert "`|`" in second
+    assert "round 1: plan not run: The safety policy refused step 1 (ls > out.txt)" in second
+    assert "`>`" in second
     assert "round 2, step 1: command(ls) -> exit 0" in model["assess_prompts"][0]
     assert notices and "Round 1:" in notices[0] and "refused" in notices[0]
 
@@ -507,10 +507,10 @@ def test_history_is_tool_target_and_status_only(agent, model):
 
 def test_a_refused_round_in_the_history(agent, model):
     _stub_executor(agent)
-    model["queue"] = [_plan("ls | wc -l"), _reply("Use ls -1.")]
+    model["queue"] = [_plan("ls > out.txt"), _reply("Use ls -1.")]
     _turn(agent)
     assert agent.get_history()[-1]["content"] == (
-        "round 1: command(ls | wc -l) -> not run (plan refused)\nUse ls -1."
+        "round 1: command(ls > out.txt) -> not run (plan refused)\nUse ls -1."
     )
 
 
@@ -877,7 +877,7 @@ def test_a_review_note_reaches_only_the_next_planner_round(agent, model):
 
 def test_refused_rounds_do_not_spend_the_rounds_budget(agent, model):
     _stub_executor(agent)
-    model["queue"] = [_plan("ls | wc"), _plan("ls a"), _plan("ls | grep x"), _plan("ls b"), _plan("ls c")]
+    model["queue"] = [_plan("ls > w"), _plan("ls a"), _plan("ls > x"), _plan("ls b"), _plan("ls c")]
     model["assess"] = [_more("b"), _more("c"), _answer("done")]
     turn, _runner, _ = _turn(agent, budget=LoopBudget(rounds=3))
     assert turn.reply == "done"
@@ -889,7 +889,7 @@ def test_refused_rounds_do_not_spend_the_rounds_budget(agent, model):
 
 def test_consecutive_refusals_end_at_the_wasted_bound(agent, model):
     _stub_executor(agent)
-    model["queue"] = [_plan("ls | a"), _plan("ls | b"), _plan("ls | c"), _plan("ls never")]
+    model["queue"] = [_plan("ls > a"), _plan("ls > b"), _plan("ls > c"), _plan("ls never")]
     model["assess"] = [_answer("guess")]
     turn, _runner, _ = _turn(agent, budget=LoopBudget(rounds=3, wasted=3))
     assert agent.ran == []

@@ -125,9 +125,18 @@ a safety policy you can read and change.
   the step; sending secrets or files from outside the project over the
   network never runs.  The other modes keep the allow-list.
 
-  Steps run without a shell.  A plan that uses a pipe, redirection,
-  && or ; is refused with that reason, instead of the operator being
-  passed to the program as text.  Glob patterns are expanded like a
+  Steps run without a shell.  A plan that uses a redirection, && or ;,
+  $(...) or backticks is refused with that reason, instead of the
+  operator being passed to the program as text.
+
+  Pipes between programs work (find src -name '*.py' | wc -l), still
+  without a shell: codebud connects the programs with OS pipes, each in
+  its own isolation, and every stage is judged as a step of its own by
+  the allow-list, the argument refusals, the full-auto policy, an
+  engagement's scope check and the integrity pins; one refused stage
+  refuses the step and the reason names it.  The result is the last
+  stage's output and status, with every stage's status (pipestatus) and
+  its labelled standard error.  Glob patterns are expanded like a
   POSIX shell would (ls -d */, wc -l src/*.py; quoted or unmatched
   patterns are passed as written), once, right before the step runs:
   the safety and full-auto policies, an engagement's scope check and

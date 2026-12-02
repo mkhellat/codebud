@@ -199,7 +199,7 @@ request (the @dfn{observations}) --- and answers with either a reply,
 which ends the turn, or a plan.  The plan's steps run (each through the
 safety engine as always), and what they printed, or why a step or the whole
 plan was refused, becomes an observation for the next round.  So a model
-that read the wrong file, used a pipe, or forgot an argument sees what
+that read the wrong file, used a redirection, or forgot an argument sees what
 happened and can look again.  The output shown to the model is bounded
 and secrets in it are masked (@pxref{Where Data Can Go}).
 
@@ -518,7 +518,9 @@ existed before the session, force pushes, @command{sudo}, undeclared
 package installs and similar steps run only if your request names their
 target or, in a chat, you answer @samp{y} to @samp{Run it anyway? [y/N]};
 sending secrets or files from outside the project never runs
-(@pxref{The Full-Auto Policy}).  Steps still run without a shell.
+(@pxref{The Full-Auto Policy}).  Steps still run without a shell; a
+pipe between programs (@code{a | b}) runs with every stage judged by
+the policy.
 @item @code{plan} @tab Plans are shown but never executed.
 @item @code{edit} @tab Only file tools (@code{file_read}, @code{file_write},
 @code{patch}); shell commands are refused.

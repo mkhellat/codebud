@@ -145,7 +145,12 @@ pinning) and the evidence recorder, then calls
 @code{Sandbox.run_command(cmd)}, without a shell.  A command's glob
 patterns are expanded first (@file{globbing.py}; a @code{file_read}
 pattern into the files it reads), so every check above
-and the sandbox see the same expanded words.  @code{MemoryStore}
+and the sandbox see the same expanded words.  A pipeline
+(@code{a | b}) is cut into stages by @file{cmdline.py}, a pure function
+of the command string: every check judges each stage as a step of its
+own (@code{cmdline.stage_steps}), and the sandbox prepares each stage
+like a single command (catastrophic backstop, gitsafe, integrity pins,
+its own isolation wrapper) and connects them with OS pipes.  @code{MemoryStore}
 records each step.  After the first step that fails or is refused, the
 steps that only read (@code{is_harmless}) still run; the others are
 recorded as not run, with the reason (@samp{not run (step 1 failed)}).
@@ -492,9 +497,13 @@ Every command has a 10-second wall-clock timeout enforced by
 @code{subprocess.run(timeout=...)}.  A timed-out command returns
 @code{returncode=1} and a timeout message in @code{stderr}.
 
-@item No shell expansion
+@item No shell
 Commands are split with @code{shlex.split()} and passed as a list, so
-shell metacharacters (@code{&&}, @code{|}, @code{>}) are not interpreted.
+shell operators (@code{&&}, @code{>}, @code{$(@dots{})}) are not
+interpreted (the safety engine refuses them).  A pipe between programs
+is run by the sandbox itself: each stage is prepared and isolated like a
+single command, and the stages are connected with OS pipes; the timeout
+covers the whole pipeline.
 @end table
 
 @noindent
@@ -698,7 +707,8 @@ src/codebud/                   the package
 ├── safety.py          SafetyEngine (policy validation)
 ├── forensic.py        argument rules for dc3dd, ewfacquire, exiftool
 ├── modes.py           agent modes (ask, auto, full-auto, plan, edit)
-├── sandbox.py         Sandbox (subprocess + timeout)
+├── sandbox.py         Sandbox (subprocess + timeout, pipelines)
+├── cmdline.py         a command's structure: pipeline stages, no shell
 ├── memory.py          MemoryStore (timeline persistence)
 ├── sessions.py        chat session checkpoints
 ├── paths.py           data, config and policy file locations

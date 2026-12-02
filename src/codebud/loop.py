@@ -257,6 +257,9 @@ def step_status(record: dict[str, Any]) -> str:
     status = record.get("status")
     result = record.get("result") or {}
     if status in ("ok", "failed") and "returncode" in result:
+        stages = result.get("pipestatus")
+        if isinstance(stages, list) and len(stages) > 1:  # a pipeline
+            return f"exit {result['returncode']} (stages: {' '.join(map(str, stages))})"
         return f"exit {result['returncode']}"
     if status == "ok":
         return "ok"

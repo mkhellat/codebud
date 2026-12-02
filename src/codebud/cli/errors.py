@@ -114,7 +114,7 @@ _RULES: list[tuple[str, str, str]] = [
     # A shell-syntax refusal is also the policy's: no allow-list entry helps.
     (
         "without a shell",
-        "A plan step relied on a shell (a pipe, redirection, && or ;), but steps run without one.",
+        "A plan step relied on a shell (redirection, && or ;, $(...)), but steps run without one.",
         "Rephrase the request: one step per program and its own options -- or ask "
         "codebud to answer from one step's output (e.g. list the files with find, "
         "then count them in the answer).",

@@ -43,7 +43,7 @@ def prompt_note(mode: str) -> str:
     if mode == "full-auto":
         return (
             "MODE: full-auto. Any program may run, not only the listed commands; "
-            "still one program per step, without a shell. Deleting or overwriting files "
+            "still without a shell (pipes between programs work). Deleting or overwriting files "
             "that existed before this session, force pushes, sudo, undeclared package "
             "installs and similar risky steps are stopped unless the user's request names "
             "the target.\n\n"

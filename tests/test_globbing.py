@@ -91,13 +91,13 @@ def test_secrets_hidden_from_steps_are_not_listed(tree, tmp_path, monkeypatch):
 
 
 def test_unchanged_commands_keep_their_text(tree):
-    for text in ("ls '*.c'", "ls *.none", "grep -n 'a b' x", "ls *.c | wc -l", "ls 'open"):
+    for text in ("ls '*.c'", "ls *.none", "grep -n 'a b' x", "ls *.c > out", "ls 'open"):
         assert globbing.expand_command(text) == text
 
 
 def test_shell_syntax_is_not_expanded(tree):
-    """Refused as written, not turned into a quoted '|' argument."""
-    step = cmd("ls *.c | wc -l")
+    """Refused as written, not turned into a quoted '>' argument."""
+    step = cmd("ls *.c > out")
     assert globbing.expand_step(step) is step
     engine = SafetyEngine()
     ok, reason = engine.may_execute(step)
