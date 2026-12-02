@@ -34,7 +34,7 @@ from collections.abc import Callable
 from typing import Any
 
 from . import persona, profiles
-from .llm_stub import LLMUnavailable, call_llm, num_ctx
+from .llm_stub import PLAN_MAX_TOKENS, LLMUnavailable, call_llm, num_ctx
 from .modes import prompt_note, step_allowed
 
 logger = logging.getLogger(__name__)
@@ -208,7 +208,7 @@ class LLMPlanner:
         """Call the LLM once and return a plan, a reply or why the plan
         cannot run; None if the output is not usable JSON."""
         try:
-            llm_output = call_llm(prompt, on_chunk=on_chunk, schema=schema)
+            llm_output = call_llm(prompt, on_chunk=on_chunk, schema=schema, max_tokens=PLAN_MAX_TOKENS)
         except LLMUnavailable as exc:
             return {"status": "llm_unavailable", "error": str(exc)}
         if not llm_output:

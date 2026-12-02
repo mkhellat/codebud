@@ -197,7 +197,7 @@ def test_rounds_of_one_turn_render_the_same_context_and_a_new_turn_a_new_tag(mon
     monkeypatch.setattr("codebud.core.retrieve", lambda message, history=None: [_hit("x = 1\n")])
     prompts = []
 
-    def fake_attempt(self, prompt, on_chunk=None, schema=None):
+    def fake_attempt(self, prompt, on_chunk=None, schema=None, max_tokens=None):
         prompts.append(prompt)
         return {"status": "reply", "reply": "ok"}
 

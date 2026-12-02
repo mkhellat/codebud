@@ -25,7 +25,7 @@ def ollama_up(monkeypatch):
     monkeypatch.setattr(
         llm_stub,
         "_call_ollama",
-        lambda model, prompt, timeout, on_chunk=None, schema=None: sent.append(prompt) or "ok",
+        lambda model, prompt, timeout, on_chunk=None, schema=None, max_tokens=None: sent.append(prompt) or "ok",
     )
     return sent
 

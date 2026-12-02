@@ -64,12 +64,12 @@ def model(monkeypatch):
     prompts (and assess schemas) it was sent."""
     state = {"queue": [], "prompts": [], "assess": [], "assess_prompts": [], "assess_schemas": []}
 
-    def fake_call(prompt, on_chunk=None, schema=None):
+    def fake_call(prompt, on_chunk=None, schema=None, max_tokens=None):
         state["prompts"].append(prompt)
         answer = state["queue"].pop(0)
         return answer if isinstance(answer, str) else json.dumps(answer)
 
-    def fake_assess(prompt, on_chunk=None, schema=None):
+    def fake_assess(prompt, on_chunk=None, schema=None, max_tokens=None):
         state["assess_prompts"].append(prompt)
         state["assess_schemas"].append(schema)
         answer = state["assess"].pop(0)
@@ -329,13 +329,13 @@ def test_llm_unavailable_in_a_later_round(agent, model, monkeypatch):
     _stub_executor(agent)
     calls = []
 
-    def flaky(prompt, on_chunk=None, schema=None):
+    def flaky(prompt, on_chunk=None, schema=None, max_tokens=None):
         calls.append(prompt)
         if len(calls) == 1:
             return json.dumps(_plan("ls"))
         raise LLMUnavailable("Ollama is not reachable")
 
-    def down(prompt, on_chunk=None, schema=None):
+    def down(prompt, on_chunk=None, schema=None, max_tokens=None):
         raise LLMUnavailable("Ollama is not reachable")
 
     monkeypatch.setattr("codebud.planner.call_llm", flaky)

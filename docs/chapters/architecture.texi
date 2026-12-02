@@ -650,7 +650,13 @@ It selects a backend in this priority order:
 @env{OLLAMA_MODEL} and a server at @env{OLLAMA_BASE_URL} that responds to
 @code{GET /api/tags}.  Uses @code{POST /api/generate} with
 @code{stream=True}, @code{temperature=0} and the same @code{num_ctx} on
-every request; HTTP proxies are bypassed for a local server.
+every request; HTTP proxies are bypassed for a local server.  Every
+generation also carries an output budget (@code{num_predict}):
+@code{PLAN_MAX_TOKENS} (2048) for planner rounds and plain replies,
+@code{ANSWER_MAX_TOKENS} (1024) for the assessment, final answer and
+review, never more than half of @code{num_ctx}.  A model that degenerates
+is cut off instead of running until the timeout; the OpenAI backend gets
+the same number as @code{max_tokens}.
 
 @item openai
 (@env{CODEBUD_BACKEND=openai} only) --- needs @env{OPENAI_API_KEY} and the
