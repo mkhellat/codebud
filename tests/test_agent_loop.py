@@ -380,6 +380,41 @@ def test_one_output_keeps_its_head_and_tail():
     assert "characters cut ...]" in text
 
 
+def test_a_cut_output_says_how_much_is_shown():
+    text = format_observations([_round(1, "x" * 12000)])
+    assert "(showing the first 2,000 and the last 800 of 12,000 characters)" in text
+
+
+def test_an_output_that_fits_has_no_cut_note():
+    text = format_observations([_round(1, "small output")])
+    assert "showing" not in text and "cut" not in text
+
+
+def _file_round(path):
+    from codebud.tools.file_io import FileReadTool
+
+    result = FileReadTool().run({"path": str(path)})
+    step = {"id": "step_0", "tool": "file_read", "args": {"path": str(path)}}
+    rec = {"step": step, "status": "ok", "result": result}
+    return Round(1, [step], records=[rec])
+
+
+def test_a_large_file_read_shows_its_size_and_the_cut(tmp_path):
+    big = tmp_path / "big.log"
+    big.write_text("line of log\n" * 5000)  # 60,000 bytes, 5,000 lines
+    text = format_observations([_file_round(big)])
+    assert "(file size: 60,000 bytes, 5,000 lines)" in text
+    assert "of 59,999 characters)" in text and "characters cut" in text
+
+
+def test_a_small_file_read_shows_its_size_and_no_cut(tmp_path):
+    small = tmp_path / "small.txt"
+    small.write_text("one\ntwo")
+    text = format_observations([_file_round(small)])
+    assert "(file size: 7 bytes, 2 lines)" in text
+    assert "showing" not in text and "cut" not in text
+
+
 def test_the_prompt_stays_within_the_context_window(agent, model):
     """Large outputs in every round: the prompt (with history and
     observations) still fits in num_ctx minus the answer's reserve."""
