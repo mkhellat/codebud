@@ -140,8 +140,9 @@ the registered checks (an engagement's scope guard and fence, integrity
 pinning) and the evidence recorder, then calls
 @code{ToolRegistry.get(tool_name).run(args)}; @code{command} steps go to
 @code{Sandbox.run_command(cmd)}, without a shell.  @code{MemoryStore}
-records each step.  The first step that fails or is refused ends the
-round; the rest are recorded as not run.  Each step's record (status,
+records each step.  After the first step that fails or is refused, the
+steps that only read (@code{is_harmless}) still run; the others are
+recorded as not run.  Each step's record (status,
 output, error) is an observation.
 
 @item

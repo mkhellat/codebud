@@ -31,6 +31,10 @@ a safety policy you can read and change.
   A failed step shows what it printed and why it failed (its standard
   error in full), and a refused step shows the reason.
 
+  After a failed or refused step, the later steps of its round that only
+  read still run (a read of a directory says it is one); steps that could
+  change something still do not.
+
   A request is played in rounds: the model plans, the steps run, and
   it sees what they printed (masked and bounded) or why a step or plan
   was refused, then replies or plans more steps, up to three rounds (more at a higher effort);
