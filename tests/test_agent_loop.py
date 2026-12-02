@@ -870,3 +870,29 @@ def test_a_review_note_reaches_only_the_next_planner_round(agent, model):
     _turn(agent, budget=_reviewing())
     assert "review-note" in model["prompts"][1]
     assert not any("review-note" in p for p in model["assess_prompts"])
+
+
+# -- the rounds budget counts only rounds that ran steps -------------------------
+
+
+def test_refused_rounds_do_not_spend_the_rounds_budget(agent, model):
+    _stub_executor(agent)
+    model["queue"] = [_plan("ls | wc"), _plan("ls a"), _plan("ls | grep x"), _plan("ls b"), _plan("ls c")]
+    model["assess"] = [_more("b"), _more("c"), _answer("done")]
+    turn, _runner, _ = _turn(agent, budget=LoopBudget(rounds=3))
+    assert turn.reply == "done"
+    assert agent.ran == ["ls a", "ls b", "ls c"]  # three rounds ran
+    assert len(turn.rounds) == 5 and len(model["prompts"]) == 5
+    assert [bool(r.refusal) for r in turn.rounds] == [True, False, True, False, False]
+    assert model["assess_schemas"][-1] == llm_stub.ANSWER_SCHEMA
+
+
+def test_consecutive_refusals_end_at_the_wasted_bound(agent, model):
+    _stub_executor(agent)
+    model["queue"] = [_plan("ls | a"), _plan("ls | b"), _plan("ls | c"), _plan("ls never")]
+    model["assess"] = [_answer("guess")]
+    turn, _runner, _ = _turn(agent, budget=LoopBudget(rounds=3, wasted=3))
+    assert agent.ran == []
+    assert len(model["prompts"]) == 3 and len(turn.rounds) == 3
+    assert model["assess_schemas"] == [llm_stub.ANSWER_SCHEMA]
+    assert turn.reply == "guess"

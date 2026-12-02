@@ -34,6 +34,11 @@ DEFAULT = "low"
 #           and some history and project context (the planner trims those
 #           two first, never the observations; LoopBudget.output_chars also
 #           caps the share when the window is small).
+#
+# Rounds count only the rounds whose steps ran. A round that ran nothing (a
+# refused, invalid or unusable plan) spends LoopBudget.wasted instead, 3 at
+# every level (its default): it is the model's slip, not a level's depth,
+# and it only has to end the loop when the model keeps slipping.
 BUDGETS = {
     "low": LoopBudget(rounds=3, output_share=0.30, review=False),
     "medium": LoopBudget(rounds=5, output_share=0.40, review=True),
