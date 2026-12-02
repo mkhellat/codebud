@@ -175,8 +175,10 @@ Show the model what the steps printed, so it can reply or plan more
 steps (@pxref{How a Turn Works}).
 @end enumerate
 
-If a step fails, the rest of that plan does not run; the model sees the
-failure and can try another way.
+If a step fails or is refused, the steps after it that only read still
+run, but any that could change something (a write, a patch, a command
+not known to be read-only) do not; the model sees all of it and can try
+another way.
 
 The model's reply goes to standard output (so it can be piped); the plans
 and the step output stay on standard error.  @command{plan} without
@@ -1345,13 +1347,13 @@ line 2
 @end example
 
 Or, if the step failed, its exit status and, in full, what it wrote to
-standard error, then its standard output, and a line saying the run
-stopped there:
+standard error, then its standard output, and a line saying what did
+not run after it:
 
 @example
   -> exit 1
   stderr: pytest: no tests ran
--- stopped: step 2 failed; the steps after it did not run
+-- step 2 failed; later steps that change files did not run
 @end example
 
 @noindent
