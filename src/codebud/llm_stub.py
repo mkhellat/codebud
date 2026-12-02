@@ -283,6 +283,7 @@ def call_llm_plain(
     history: list[dict[str, str]] | None = None,
     on_chunk: Callable[[str], None] | None = None,
     context_block: str = "",
+    mode: str = "",
 ) -> str:
     """Send a conversational (non-JSON) prompt to the LLM and return plain text.
 
@@ -301,7 +302,7 @@ def call_llm_plain(
             "as path:start-end.\n\n"
         )
 
-    prompt = f"{identity_block()}\n\n{history_lines}{context_block}User: {user_message}\nAssistant:"
+    prompt = f"{identity_block(mode)}\n\n{history_lines}{context_block}User: {user_message}\nAssistant:"
     return call_llm(prompt, on_chunk=on_chunk)
 
 
@@ -342,13 +343,14 @@ def call_llm_assess(
     *,
     final: bool = False,
     on_chunk: Callable[[str], None] | None = None,
+    mode: str = "",
 ) -> str:
     """After a round of steps: ask, with an answer-shaped prompt (identity,
     history, the turn's observations, the request), whether the results
     answer the request. Returns the model's JSON text: ASSESS_SCHEMA, or
     ANSWER_SCHEMA when ``final`` (no more steps can run)."""
     instruction = ANSWER_INSTRUCTION if final else ASSESS_INSTRUCTION
-    prompt = answer_prompt(user_message, observations, history, instruction)
+    prompt = answer_prompt(user_message, observations, history, instruction, mode=mode)
     return call_llm(prompt, on_chunk=on_chunk, schema=ANSWER_SCHEMA if final else ASSESS_SCHEMA)
 
 
@@ -393,11 +395,14 @@ def call_llm_review(
     history: list[dict[str, str]] | None = None,
     *,
     on_chunk: Callable[[str], None] | None = None,
+    mode: str = "",
 ) -> str:
     """Review a draft answer: the answering prompt (identity, history, the
     turn's observations, the request) followed by the draft and a neutral
     instruction. Returns the model's JSON text (REVIEW_SCHEMA)."""
-    prompt = answer_prompt(user_message, observations, history, REVIEW_INSTRUCTION, draft=draft)
+    prompt = answer_prompt(
+        user_message, observations, history, REVIEW_INSTRUCTION, draft=draft, mode=mode
+    )
     return call_llm(prompt, on_chunk=on_chunk, schema=REVIEW_SCHEMA)
 
 
@@ -408,6 +413,7 @@ def answer_prompt(
     instruction: str,
     *,
     draft: str = "",
+    mode: str = "",
 ) -> str:
     """The answer-shaped prompt: identity, history, observations, request,
     then (for a review) the draft answer, and the instruction."""
@@ -426,7 +432,7 @@ def answer_prompt(
         )
     draft_block = f"DRAFT ANSWER:\n{draft}\nEND OF DRAFT ANSWER\n\n" if draft else ""
     return (
-        f"{identity_block()}\n\n{history_lines}{block}User: {user_message}\n\n"
+        f"{identity_block(mode)}\n\n{history_lines}{block}User: {user_message}\n\n"
         f"{draft_block}{instruction}\nAssistant:"
     )
 

@@ -198,7 +198,7 @@ def test_core_gives_the_plain_reply_the_retrieved_context(tmp_path, monkeypatch)
     monkeypatch.setattr("codebud.core.retrieve", lambda message, history=None: [_hit()])
     seen = {}
 
-    def plain(message, history=None, on_chunk=None, context_block=""):
+    def plain(message, history=None, on_chunk=None, context_block="", mode=""):
         seen["block"] = context_block
         return "alpha returns 1 (src/a.py:10-11)"
 
