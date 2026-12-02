@@ -353,12 +353,23 @@ ASSESS_SCHEMA: dict = {
 # The last call of a turn: only an answer is possible.
 ANSWER_SCHEMA: dict = ASSESS_SCHEMA["anyOf"][0]
 
+# Each instruction states its JSON reply and every choice in it, as the
+# planner prompt does.  The schema alone only masks tokens: a choice the
+# prompt never names gets no probability from the model, and the masked
+# decoding then picks between words the model never considered (measured
+# 2026-12-02: p(answer), p(more) ~ 0 on every assess call, while the
+# model's own judgment -- "error", "success" -- was right).
 ASSESS_INSTRUCTION = (
-    "From these results, either answer the request, or say what is still missing to answer it."
+    "Decide whether these results answer the request. "
+    "Reply with JSON only, in one of two forms:\n"
+    '{"status": "answer", "answer": "<your answer to the request>"} '
+    "if the results hold what the request needs;\n"
+    '{"status": "more", "missing": "<what is still missing>"} if they do not.'
 )
 ANSWER_INSTRUCTION = (
     "Answer the request from these results now; "
-    "if the results do not hold something the request needs, say what."
+    "if the results do not hold something the request needs, say what. "
+    'Reply with JSON only: {"status": "answer", "answer": "<your answer>"}'
 )
 
 
@@ -397,7 +408,7 @@ REVIEW_SCHEMA: dict = {
         {
             "type": "object",
             "properties": {
-                "status": {"const": "corrected"},
+                "status": {"const": "revised"},
                 "answer": {"type": "string", "minLength": 1},
             },
             "required": ["status", "answer"],
@@ -415,7 +426,12 @@ REVIEW_SCHEMA: dict = {
 
 REVIEW_INSTRUCTION = (
     "Check the draft answer against the observations. "
-    "Confirm it, correct it, or say what is still missing."
+    "Reply with JSON only, in one of three forms:\n"
+    '{"status": "confirmed"} if the observations support the draft as it is;\n'
+    '{"status": "revised", "answer": "<the revised answer>"} '
+    "if the observations show it is wrong;\n"
+    '{"status": "more", "missing": "<what is still missing>"} '
+    "if the observations do not hold what the request needs."
 )
 
 

@@ -38,7 +38,7 @@ prompt, answer-only schema) answers from the observations it has.
 At medium and high effort (codebud/effort.py: LoopBudget.review) a draft
 answer from an assessment or the final call is reviewed once: one more
 answer-shaped call with the draft added decides {"status": "confirmed"}
-(the draft stands), {"status": "corrected", "answer"} (that answer
+(the draft stands), {"status": "revised", "answer"} (that answer
 replaces it) or {"status": "more", "missing"} (when a round remains, the
 missing text joins the next planner round's observations and the loop goes on; the next draft
 is reviewed again, so at most once per round; otherwise the draft stands).
@@ -528,9 +528,9 @@ def run_turn(
 
 
 def _reviewed(draft: str, checked: dict[str, Any]) -> str:
-    """The answer after a review: the corrected one, else (confirmed, "more"
+    """The answer after a review: the revised one, else (confirmed, "more"
     with no round left, or an unusable review) the draft."""
-    if checked.get("status") == "corrected":
+    if checked.get("status") == "revised":
         return str(checked["answer"])
     return draft
 
