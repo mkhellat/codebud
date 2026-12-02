@@ -164,7 +164,9 @@ rules (@code{AgentCore.confirmation_reason(step)}) in every round.
 @strong{Observations} (@code{loop.format_observations()}): one line per
 step, @samp{round @var{k}, step @var{n}: tool(target) -> status}, with its
 output indented; secrets masked; bounded by the turn's budget
-(@code{loop.LoopBudget}: a number of rounds that run steps and a share
+(@code{loop.LoopBudget}: a number of rounds that run steps, a separate
+allowance (@code{wasted}, 3) for rounds that ran nothing because the plan
+was refused, invalid or unusable, and a share
 of @env{CODEBUD_NUM_CTX} for step output, the largest outputs cut first,
 head and tail kept; capped so the planner prompt's fixed part still
 fits).  A cut output is preceded by a plain statement of what is shown,
@@ -207,7 +209,7 @@ the draft stands.  Unusable review output keeps the draft.
 
 @item
 @strong{Stopping}: a reply or an answer ends the turn.  When the rounds
-are used up, a round's plan repeats an earlier one of the turn (no
+that ran steps (or the rounds that ran nothing) are used up, a round's plan repeats an earlier one of the turn (no
 progress) or you answer @kbd{q} at a step, one @emph{final call} runs: the
 assessment prompt with the instruction to answer now and say what could
 not be found out, and a schema (@code{ANSWER_SCHEMA}) that allows only an

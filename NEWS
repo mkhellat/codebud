@@ -65,6 +65,11 @@ a safety policy you can read and change.
   When an output is cut for the model, it is told how much is shown of
   how many characters; a file read also states the file's size and lines.
 
+  A round whose plan was refused, invalid or unusable no longer uses up
+  one of the rounds that run steps: it ran nothing, so it counts against
+  a separate allowance of three.  A refusal no longer leaves too few
+  rounds to read the files, which made the final answer guess.
+
   Codebud answers questions, greetings and how-to requests directly
   instead of forcing them into steps.  Its prompts state facts only:
   codebud, the model and backend it runs, the project, and that steps
