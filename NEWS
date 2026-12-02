@@ -33,6 +33,11 @@ a safety policy you can read and change.
   \n), no longer cut to 80 characters with its spaces squeezed: a small
   model copied the cut text into its next plan.
 
+  When the model's plan stops early, the model is told why: Ollama's
+  own message (e.g. "token repeat limit reached"), the output limit or
+  the time limit -- not "cut off after N characters", which read as a
+  length limit.
+
   The recommended model is qwen2.5-coder:7b-instruct-q4_K_M (16 GB of
   RAM); qwen2.5-coder:3b-instruct-q4_K_M is for machines with less.  The
   setup steps, codebud doctor's hint and the skill files name the 7B.

@@ -35,7 +35,7 @@ from collections.abc import Callable
 from typing import Any
 
 from . import cmdline, persona, profiles
-from .llm_stub import PLAN_MAX_TOKENS, LLMUnavailable, call_llm, num_ctx
+from .llm_stub import PLAN_MAX_TOKENS, LLMUnavailable, call_llm, last_end, num_ctx
 from .modes import prompt_note, step_allowed
 
 logger = logging.getLogger(__name__)
@@ -206,11 +206,14 @@ class LLMPlanner:
         try:
             plan_json = json.loads(llm_output)
         except Exception:
+            why = last_end()
             return {
                 "status": "plan_error",
                 "error": (
-                    "the model's output was not a complete plan "
-                    f"(cut off after {len(llm_output)} characters)"
+                    f"the model's output stopped after {len(llm_output)} characters, "
+                    f"not a complete plan: {why}"
+                    if why
+                    else f"the model's output was not valid JSON ({len(llm_output)} characters)"
                 ),
             }
 

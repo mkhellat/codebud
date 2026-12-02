@@ -264,7 +264,7 @@ def test_unusable_output_in_a_later_round_is_an_observation(agent, model):
     model["assess"] = [_more("more")]
     turn, _runner, _ = _turn(agent)
     assert turn.reply == "ok"
-    assert "round 2: plan not run: the model's output was not a complete plan (cut off after 15 characters)" in model["prompts"][2]
+    assert "round 2: plan not run: the model's output was not valid JSON (15 characters)" in model["prompts"][2]
 
 
 def test_unusable_output_in_round_one_is_an_observation_and_the_loop_continues(agent, model):
@@ -277,7 +277,7 @@ def test_unusable_output_in_round_one_is_an_observation_and_the_loop_continues(a
     assert turn.reply == "ok"
     assert agent.ran == ["ls"]
     assert len(model["prompts"]) == 3
-    note = "round 1: plan not run: the model's output was not a complete plan (cut off after 20 characters)"
+    note = "round 1: plan not run: the model's output was not valid JSON (20 characters)"
     assert note in model["prompts"][1]
     assert "OUTPUT ONLY VALID JSON" not in "".join(model["prompts"])
 

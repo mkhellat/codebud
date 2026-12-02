@@ -194,4 +194,4 @@ def test_invalid_json_is_a_plan_error_in_any_round(monkeypatch):
     for observations in ("", "round 1: ..."):
         out = planner.generate_plan("q", observations=observations)
         assert out["status"] == "plan_error"
-        assert "cut off after 20 characters" in out["error"]
+        assert "not valid JSON (20 characters)" in out["error"]
