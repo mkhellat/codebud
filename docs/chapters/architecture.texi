@@ -318,7 +318,8 @@ which lists the harmless and powerful commands and the trusted sequences.
 
 @item
 @strong{Response format} --- the exact JSON schema expected (a plan, a
-reply, or @code{plan_error}), and that after a plan's steps run their
+reply, or @code{plan_error}; only the first round offers @code{plan_error},
+since a later round can reply with whatever cannot be done), and that after a plan's steps run their
 results appear under @samp{OBSERVATIONS} and the model responds again.
 
 @item

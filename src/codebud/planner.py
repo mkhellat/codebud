@@ -74,8 +74,15 @@ _REPLY_SCHEMA: dict[str, Any] = {
 }
 
 
-def round_schema(tool_names: list[str] | None = None) -> dict[str, Any]:
+def round_schema(
+    tool_names: list[str] | None = None, first: bool = True
+) -> dict[str, Any]:
     """JSON schema of one round's output: a reply, a plan or a plan error.
+
+    Only the first round may decline (plan_error): once tools have run, a
+    reply can say anything, and the option only lets a small model give up
+    on a plan it could write. With ``first`` False the schema offers a
+    reply or a plan.
 
     It states what LLMPlanner._attempt and _validate_plan_structure accept
     (an empty reply is refused, steps need id, tool and args, args is an
@@ -94,17 +101,19 @@ def round_schema(tool_names: list[str] | None = None) -> dict[str, Any]:
         },
         "required": ["id", "description", "tool", "args"],
     }
-    return {
-        "anyOf": [
-            _REPLY_SCHEMA,
-            {
-                "type": "object",
-                "properties": {
-                    "status": {"const": "ok"},
-                    "plan": {"type": "array", "minItems": 1, "items": step},
-                },
-                "required": ["status", "plan"],
+    options: list[dict[str, Any]] = [
+        _REPLY_SCHEMA,
+        {
+            "type": "object",
+            "properties": {
+                "status": {"const": "ok"},
+                "plan": {"type": "array", "minItems": 1, "items": step},
             },
+            "required": ["status", "plan"],
+        },
+    ]
+    if first:
+        options.append(
             {
                 "type": "object",
                 "properties": {
@@ -112,9 +121,9 @@ def round_schema(tool_names: list[str] | None = None) -> dict[str, Any]:
                     "error": {"type": "string"},
                 },
                 "required": ["status", "error"],
-            },
-        ]
-    }
+            }
+        )
+    return {"anyOf": options}
 
 
 class LLMPlanner:
@@ -171,7 +180,7 @@ class LLMPlanner:
             observations=observations,
             context_tag=context_tag,
         )
-        schema = round_schema(self.tool_registry.names())
+        schema = round_schema(self.tool_registry.names(), first=not observations)
         result = self._attempt(prompt, on_chunk=on_chunk, schema=schema)
         if result is not None:
             return result
