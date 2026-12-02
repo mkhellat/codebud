@@ -62,7 +62,8 @@ def test_core_reports_it_instead_of_an_empty_chat_reply(agent, monkeypatch):
 
 
 def test_chat_fallback_losing_the_backend_is_reported(agent, monkeypatch):
-    """The plain-reply fallback can also find the backend gone."""
+    """The plain-reply fallback (OpenAI only) can also find the backend gone."""
+    monkeypatch.setenv("CODEBUD_BACKEND", "openai")
     monkeypatch.setattr(
         planner_mod,
         "call_llm",

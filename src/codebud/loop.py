@@ -161,7 +161,8 @@ class Round:
     ran, "error": text when refused or crashed, "why": for a step not run
     because an earlier one failed or was refused}. ``refusal`` (when the plan
     was not run at all) is the planner's status -- plan_refused,
-    plan_invalid, plan_error -- and ``error`` says why.
+    plan_invalid, plan_error (output that was not a complete plan, in
+    any round) -- and ``error`` says why.
     """
 
     number: int
@@ -191,8 +192,8 @@ class TurnResult:
 
     status: "reply" (the model replied), "fallback" (it did not reply in
     the final call; ``reply`` is FALLBACK_REPLY), "stopped" (the user
-    ended the turn before anything ran), or an error: "plan_error",
-    "llm_unavailable" (``error`` says why).
+    ended the turn before anything ran), or "llm_unavailable" (``error``
+    says why).
     """
 
     status: str = "reply"
@@ -433,7 +434,7 @@ def run_turn(
         status = out.get("status")
         if status == "reply":
             return _finish(agent, turn, "reply", reply=str(out.get("reply", "")))
-        if status == "llm_unavailable" or (status == "plan_error" and not turn.rounds):
+        if status == "llm_unavailable":
             return _finish(agent, turn, str(status), error=str(out.get("error", "")))
         number = len(turn.rounds) + 1
         steps = out.get("plan") if isinstance(out.get("plan"), list) else []

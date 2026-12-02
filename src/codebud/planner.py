@@ -169,9 +169,9 @@ class LLMPlanner:
         A plan the mode or the safety policy refuses, or whose steps miss
         required arguments, comes back as plan_refused / plan_invalid with
         the plan and the reason: the loop shows it to the model in the next
-        round. Output that is not JSON at all gets one retry with a
-        stricter, minimal prompt -- in the first round only, since that
-        prompt has no room for observations.
+        round. Output that is not usable JSON (typically cut off at the
+        output limit) comes back as plan_error, in any round, with how many
+        characters arrived: there is no retry with a context-free prompt.
         """
         prompt = self._build_prompt(
             user_message,
@@ -182,31 +182,17 @@ class LLMPlanner:
         )
         schema = round_schema(self.tool_registry.names(), first=not observations)
         result = self._attempt(prompt, on_chunk=on_chunk, schema=schema)
-        if result is not None:
-            return result
-        if observations:
-            return {"status": "plan_error", "error": "LLM returned invalid JSON"}
-
-        # First attempt failed to produce valid JSON — retry once with a
-        # minimal no-preamble prompt to overcome fence-wrapping or prose.
-        result = self._attempt(
-            self._build_retry_prompt(user_message),
-            on_chunk=on_chunk,
-            schema=schema,
-        )
-        if result is not None:
-            return result
-
-        return {"status": "plan_error", "error": "LLM returned invalid JSON"}
+        return result
 
     def _attempt(
         self,
         prompt: str,
         on_chunk: Callable[[str], None] | None = None,
         schema: dict[str, Any] | None = None,
-    ) -> dict[str, Any] | None:
+    ) -> dict[str, Any]:
         """Call the LLM once and return a plan, a reply or why the plan
-        cannot run; None if the output is not usable JSON."""
+        cannot run; output that is not usable JSON is a plan_error that
+        says how much arrived (the loop shows it to the model)."""
         try:
             llm_output = call_llm(prompt, on_chunk=on_chunk, schema=schema, max_tokens=PLAN_MAX_TOKENS)
         except LLMUnavailable as exc:
@@ -219,13 +205,19 @@ class LLMPlanner:
         try:
             plan_json = json.loads(llm_output)
         except Exception:
-            return None  # signal caller to retry
+            return {
+                "status": "plan_error",
+                "error": (
+                    "the model's output was not a complete plan "
+                    f"(cut off after {len(llm_output)} characters)"
+                ),
+            }
 
         if isinstance(plan_json, dict) and plan_json.get("status") == "reply":
             reply = plan_json.get("reply")
             if isinstance(reply, str) and reply.strip():
                 return {"status": "reply", "reply": reply.strip()}
-            return None  # an empty reply is treated like invalid JSON
+            return {"status": "plan_error", "error": "the model's reply was empty"}
 
         if not self._validate_plan_structure(plan_json):
             return {"status": "plan_error", "error": "LLM returned malformed plan"}
@@ -458,20 +450,6 @@ USER REQUEST: {user_message}
             lines.append(f"{role}: {content}")
         lines.append("")  # blank line before "Now respond"
         return "\n".join(lines) + "\n"
-
-    def _build_retry_prompt(self, user_message: str) -> str:
-        """Minimal retry prompt used when the first attempt returned non-JSON."""
-        tool_names = self.tool_registry.names()
-        return f"""\
-OUTPUT ONLY VALID JSON. No markdown. No code fences. No text before or after the JSON.
-
-Tools available: {tool_names}
-Commands run without a shell: no pipes, redirection, && or ;. One program per step.
-
-Produce a plan for: {user_message}
-
-Format: {{"status":"ok","plan":[{{"id":"step_0","description":"...","tool":"...","args":{{...}}}}]}} or, when no tool is needed, {{"status":"reply","reply":"..."}}
-"""
 
     # ------------------------------------------------------------------
     # Validation
