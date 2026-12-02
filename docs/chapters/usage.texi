@@ -209,7 +209,7 @@ and the spinner names the round the model is working on.
 After each round whose steps ran, the model is asked a second, shorter
 question, with the request and the results only and not the planning
 instructions: can you answer now, or what is still missing?  An answer
-ends the turn; a ``missing'' note is added to what the next round sees
+ends the turn; a ``missing'' note is added to what the next round, and only that round, sees
 (@samp{after round 1, still missing: @dots{}}), so the next plan goes for
 exactly that.  The spinner reads ``checking the results'' meanwhile.
 

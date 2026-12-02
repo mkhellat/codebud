@@ -20,7 +20,10 @@ After each round whose steps ran, an ASSESS call with an answer-shaped
 prompt (identity, history, observations, request; not the planner prompt)
 decides: {"status": "answer", "answer"} ends the turn with that text, or
 {"status": "more", "missing"} lets the next planner round run, with the
-model's own "still missing" words added to the observations.
+model's own "still missing" words added to the observations of the next
+planner round only. Such a note is the model's earlier text, not tool
+output, and a model echoes it, so the assess, final and review prompts
+never carry it, and a round after the next does not either.
 
 The turn stops on a reply or an answer; when the rounds budget is spent;
 or when a round's plan is identical to an earlier one of the same turn (no
@@ -32,7 +35,7 @@ answer from an assessment or the final call is reviewed once: one more
 answer-shaped call with the draft added decides {"status": "confirmed"}
 (the draft stands), {"status": "corrected", "answer"} (that answer
 replaces it) or {"status": "more", "missing"} (when a round remains, the
-missing text joins the observations and the loop goes on; the next draft
+missing text joins the next planner round's observations and the loop goes on; the next draft
 is reviewed again, so at most once per round; otherwise the draft stands).
 An unusable review keeps the draft. The final call's answer is reviewed
 too, but its "more" never starts a round.
@@ -389,15 +392,18 @@ def run_turn(
     turn = TurnResult()
     state = {"request": message}
 
-    missing: list[str] = []  # the model's own "still missing" notes
+    # The model's own "still missing" note after the last round. It is not
+    # tool output, and the model echoes it, so only the planner round it
+    # asked for sees it (see observations()).
+    pending: list[str] = []
 
-    def observations() -> str:
+    def observations(with_note: bool = False) -> str:
         text = format_observations(turn.rounds, budget)
-        return "\n".join([text, *missing]) if missing else text
+        return "\n".join([text, *pending]) if with_note and pending else text
 
     def ask() -> dict[str, Any]:
         label = f"round {len(turn.rounds) + 1}"
-        obs = observations()
+        obs = observations(with_note=True)
         return think(
             label,
             lambda on_chunk: agent.plan_round(state["request"], obs, on_chunk=on_chunk),
@@ -439,6 +445,7 @@ def run_turn(
         if status != "ok":
             error = str(out.get("error", "the plan was not usable"))
             turn.rounds.append(Round(number, steps, refusal=str(status), error=error))
+            pending.clear()
             notice(f"Round {number}: {error} (the model sees this in the next round)")
             continue
         result = execute(number, steps, not presented)
@@ -450,6 +457,7 @@ def run_turn(
             seen.remove(key)
             continue
         turn.rounds.append(Round(number, steps, records=result.records))
+        pending.clear()
         if result.stop:
             if not _something_ran(turn.rounds):
                 return _finish(agent, turn, "stopped")
@@ -463,16 +471,16 @@ def run_turn(
                 return _finish(agent, turn, "reply", reply=draft)
             checked = review(draft)
             if checked.get("status") == "more":  # rounds remain: the loop's condition
-                missing.append(
+                pending[:] = [
                     f"after round {number}, the draft answer was found lacking: "
                     f"{_one_line(checked['missing'])}"
-                )
+                ]
                 continue
             return _finish(agent, turn, "reply", reply=_reviewed(draft, checked))
         if verdict.get("status") == "llm_unavailable":
             return _finish(agent, turn, "llm_unavailable", error=str(verdict.get("error", "")))
         if verdict.get("status") == "more":
-            missing.append(f"after round {number}, still missing: {_one_line(verdict['missing'])}")
+            pending[:] = [f"after round {number}, still missing: {_one_line(verdict['missing'])}"]
     return _final_round(agent, turn, assess, review if budget.review else None)
 
 
