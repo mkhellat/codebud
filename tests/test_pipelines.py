@@ -467,3 +467,196 @@ def test_a_stages_field_the_model_wrote_is_not_recorded():
     safety.record_step("start", {**step("ls | wc"), "stages": ["forged"]})
     assert "stages" not in events[0]
     assert events[1]["stages"] == ["ls", "wc"]
+
+
+# --- `a && b` and `a ; b`: separate steps ---------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "cmd, expected",
+    [
+        ("ls", [(None, "ls")]),
+        ("make clean && make", [(None, "make clean"), ("&&", "make")]),
+        ("a && b ; c", [(None, "a"), ("&&", "b"), (";", "c")]),
+        ("a;b", [(None, "a"), (";", "b")]),
+        ("ls;", [(None, "ls")]),
+        ("ls ; ", [(None, "ls")]),
+        ("a | b && c", [(None, "a | b"), ("&&", "c")]),
+        ("echo 'a && b; c'", [(None, "echo 'a && b; c'")]),
+        ("a || b", [(None, "a || b")]),
+        ("a ; ; b", [(None, "a"), (";", ""), (";", "b")]),
+        ("&& b", [(None, ""), ("&&", "b")]),
+    ],
+)
+def test_sequence(cmd, expected):
+    assert cmdline.sequence(cmd) == expected
+
+
+def test_split_sequences_makes_one_step_per_command():
+    plan = [
+        step("make clean && make"),
+        {"id": "step_1", "tool": "file_read", "args": {"path": "x"}, "sequence": {"of": 0}},
+        {**step("ls ; pwd"), "id": "step_2"},
+    ]
+    split = cmdline.split_sequences(plan)
+    assert [s["args"].get("cmd") for s in split] == ["make clean", "make", None, "ls", "pwd"]
+    assert [s["id"] for s in split] == [f"step_{n}" for n in range(5)]
+    assert split[1]["sequence"] == {
+        "cmd": "make clean && make",
+        "part": 2,
+        "parts": 2,
+        "after": "&&",
+        "of": 0,
+    }
+    assert "sequence" not in split[2]  # only codebud sets it
+    assert split[4]["sequence"]["after"] == ";"
+    assert plan[0]["args"]["cmd"] == "make clean && make"  # the plan is not changed
+
+
+def test_a_plan_without_sequences_keeps_its_ids():
+    plan = [{**step("ls"), "id": "a"}, {**step("ls;"), "id": "b"}]
+    split = cmdline.split_sequences(plan)
+    assert [s["id"] for s in split] == ["a", "b"]
+    assert split[1]["args"]["cmd"] == "ls"
+
+
+@pytest.fixture
+def planner(monkeypatch):
+    import json
+
+    from codebud import planner as planner_mod
+    from codebud.planner import LLMPlanner
+    from codebud.tools.tool_registry import ToolRegistry
+
+    answers = []
+    monkeypatch.setattr(planner_mod, "call_llm", lambda *a, **k: json.dumps(answers.pop(0)))
+    planner = LLMPlanner(ToolRegistry(sandbox=None), ask_engine())
+    return planner, answers
+
+
+def test_the_planner_splits_before_judging(planner):
+    planner, answers = planner
+    answers.append({"status": "ok", "plan": [step("ls && cat README.md")]})
+    out = planner.generate_plan("x")
+    assert out["status"] == "ok"
+    assert [s["args"]["cmd"] for s in out["plan"]] == ["ls", "cat README.md"]
+    # Each part is judged on its own: the refusal names the part.
+    answers.append({"status": "ok", "plan": [step("ls && sort x")]})
+    out = planner.generate_plan("x")
+    assert out["status"] == "plan_refused"
+    assert "step 2 (sort x)" in out["error"] and "allow-list" in out["error"]
+
+
+class _Agent:
+    """Runs nothing: each step's outcome comes from ``script`` (by cmd)."""
+
+    def __init__(self, script):
+        self.script = script
+        self.ran = []
+        self.executor = self
+
+    def execute_plan(self, plan):
+        s = plan["plan"][0]
+        cmd = s["args"]["cmd"]
+        self.ran.append(cmd)
+        if self.script.get(cmd) == "failed":
+            return {"status": "step_error", "result": {"stdout": "", "returncode": 1}}
+        if self.script.get(cmd) == "refused":
+            return {"status": "step_refused", "error": "no"}
+        return {"status": "ok", "results": {s["id"]: {"stdout": "", "returncode": 0}}}
+
+    def is_harmless(self, s):
+        return s["args"]["cmd"].startswith(("ls", "cat"))
+
+    def is_powerful(self, s):
+        return not self.is_harmless(s)
+
+    def confirmation_reason(self, s):
+        return None
+
+
+def run(cmds, script, policy="full-auto"):
+    from codebud.cli.steps import run_steps
+
+    plan = cmdline.split_sequences([{**step(c), "id": f"step_{i}"} for i, c in enumerate(cmds)])
+    agent = _Agent(script)
+    outcome = run_steps(agent, plan, policy)
+    return agent, outcome
+
+
+def test_after_and_a_part_runs_only_after_a_success():
+    agent, outcome = run(["make clean && make"], {})
+    assert agent.ran == ["make clean", "make"]
+    agent, outcome = run(["make clean && make"], {"make clean": "failed"})
+    assert agent.ran == ["make clean"]
+    assert outcome.records[1]["status"] == "not run"
+    assert outcome.records[1]["why"] == "step 1 failed"
+
+
+def test_after_and_even_a_read_does_not_run():
+    """`&&` is the plan's condition: stronger than #44's reads-still-run."""
+    agent, outcome = run(["make && cat out.log"], {"make": "failed"})
+    assert agent.ran == ["make"]
+    assert outcome.records[1]["why"] == "step 1 failed"
+    agent, outcome = run(["make && ls && cat x"], {"make": "refused"})
+    assert agent.ran == ["make"]
+    assert [r.get("why") for r in outcome.records[1:]] == [
+        "step 1 was refused",
+        "step 2 did not run",
+    ]
+
+
+def test_after_semicolon_a_part_runs_regardless():
+    agent, outcome = run(["make clean ; make"], {"make clean": "failed"})
+    assert agent.ran == ["make clean", "make"]
+    agent, outcome = run(["a && b ; c"], {"a": "failed"})
+    assert agent.ran == ["a", "c"]
+    assert [r["status"] for r in outcome.records] == ["failed", "not run", "ok"]
+
+
+def test_a_failure_outside_the_sequence_still_stops_a_part():
+    agent, outcome = run(["false", "touch a ; touch b"], {"false": "failed"})
+    assert agent.ran == ["false"]
+    assert outcome.records[2]["why"] == "step 1 failed"
+
+
+def test_a_later_step_after_a_failed_part_follows_the_usual_rule():
+    agent, outcome = run(["make && ls", "cat x", "rm x"], {"make": "failed"})
+    assert agent.ran == ["make", "cat x"]
+
+
+def test_each_part_is_approved_on_its_own(monkeypatch):
+    prompts = []
+    answers = iter(["y", "n"])
+    monkeypatch.setattr("builtins.input", lambda p="": prompts.append(p) or next(answers))
+    agent, outcome = run(["touch a ; touch b"], {}, policy="ask")
+    assert agent.ran == ["touch a"]
+    assert [r["status"] for r in outcome.records] == ["ok", "skipped"]
+    assert len(prompts) == 2
+
+
+def test_a_declined_part_stops_its_and_chain(monkeypatch):
+    prompts = []
+    monkeypatch.setattr("builtins.input", lambda p="": prompts.append(p) or "n")
+    agent, outcome = run(["touch a && touch b"], {}, policy="ask")
+    assert agent.ran == []
+    assert outcome.records[1]["why"] == "step 1 did not run"
+    assert len(prompts) == 1  # the second part is not even asked
+
+
+def test_the_observation_says_the_command_became_steps():
+    from codebud.loop import Round, format_observations
+
+    agent, outcome = run(["make clean && make"], {"make clean": "failed"})
+    text = format_observations([Round(1, [], records=outcome.records)])
+    assert "round 1, step 1: command(make clean) -> exit 1" in text
+    assert "steps 1-2 are the planned command `make clean && make`" in text
+    assert "round 1, step 2: command(make) -> not run (step 1 failed)" in text
+
+
+def test_the_plan_shows_the_parts(capsys):
+    from codebud.cli.display import print_plan
+
+    print_plan({"plan": cmdline.split_sequences([step("ls && pwd")])})
+    err = capsys.readouterr().err
+    assert "part 2 of 2 of `ls && pwd` (after &&)" in err

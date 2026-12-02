@@ -178,7 +178,10 @@ steps (@pxref{How a Turn Works}).
 If a step fails or is refused, the steps after it that only read still
 run, but any that could change something (a write, a patch, a command
 not known to be read-only) do not; the model sees all of it and can try
-another way.
+another way.  A planned @code{a && b} or @code{a ; b} is shown and run
+as separate steps, each asked about on its own; a part after @code{&&}
+runs only if the one before it succeeded, even if it only reads
+(@pxref{The Sandbox}).
 
 The model's reply goes to standard output (so it can be piped); the plans
 and the step output stay on standard error.  @command{plan} without

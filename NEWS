@@ -125,9 +125,12 @@ a safety policy you can read and change.
   the step; sending secrets or files from outside the project over the
   network never runs.  The other modes keep the allow-list.
 
-  Steps run without a shell.  A plan that uses a redirection, && or ;,
+  Steps run without a shell.  A plan that uses a redirection, ||,
   $(...) or backticks is refused with that reason, instead of the
-  operator being passed to the program as text.
+  operator being passed to the program as text.  A planned a && b or
+  a ; b runs as separate steps, each judged and approved on its own;
+  after && only if the step before succeeded (even a read), after ;
+  regardless.
 
   Pipes between programs work (find src -name '*.py' | wc -l), still
   without a shell: codebud connects the programs with OS pipes, each in

@@ -145,6 +145,17 @@ def step_target(step: dict[str, Any]) -> str:
     return ""
 
 
+def sequence_note(step: dict[str, Any]) -> str:
+    """``part 2 of 2 of `a && b` (after &&)`` for a step split from a
+    planned sequence (cmdline.split_sequences), or ""."""
+    seq = step.get("sequence")
+    if not isinstance(seq, dict):
+        return ""
+    after = f" (after {seq['after']})" if seq.get("after") else ""
+    cmd = visible(str(seq.get("cmd", "")))
+    return f"part {seq.get('part')} of {seq.get('parts')} of `{cmd}`{after}"
+
+
 def print_round(number: int, plan: dict[str, Any], *, verbose: bool = False) -> None:
     """Print a later round's plan of a turn: like print_plan, headed
     "Round N (K steps)"."""
@@ -167,6 +178,9 @@ def print_plan(plan: dict[str, Any], *, verbose: bool = False, title: str = "Pla
         target = step_target(step)
         if target:
             _err(f"       {target}")
+        split = sequence_note(step)
+        if split:
+            _err(f"       {_DIM}{split}{_RESET}")
         if verbose:
             args = step.get("args", {})
             for k, v in args.items():
@@ -183,6 +197,9 @@ def print_step_header(index: int, step: dict[str, Any]) -> None:
     target = step_target(step)
     if target:
         _err(f"  {target}")
+    split = sequence_note(step)
+    if split:
+        _err(f"  {_DIM}{split}{_RESET}")
     if tool == "command":
         from codebud.cmdline import stage_steps
 

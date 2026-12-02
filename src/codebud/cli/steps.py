@@ -29,7 +29,14 @@ soft deny and the executor all judge the expanded command.
 
 After a step fails or is refused, the steps after it that could change
 something do not run; steps that only read (AgentCore.is_harmless) still
-do, since they cost nothing and may explain the failure. The model sees
+do, since they cost nothing and may explain the failure.
+
+A planned `a && b` or `a ; b` arrives as one step per command (cmdline.
+split_sequences). A part after `&&` runs only if the part before it ran
+and succeeded -- even a step that only reads: `&&` is the plan's own
+condition, stronger than the rule above. A part after `;` runs whatever
+became of the parts before it in the same command; a failure of another
+step still stops it as above. The model sees
 all of it in the next round of the turn (codebud/loop.py). RoundRunner is the turn loop's
 ``execute``: it shows each round's plan, asks for the first plan's review
 when the caller wants one, runs the steps and adds them up for the caller.
@@ -40,7 +47,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from codebud import globbing, privacy
+from codebud import cmdline, globbing, privacy
 from codebud.cli.display import (
     print_plan,
     print_round,
@@ -134,8 +141,7 @@ def run_steps(
     outcome.records = [{"step": step, "status": "not run"} for step in steps]
     ask_each = policy == "ask"
     all_approved = False  # "a" in ask mode: the rest run without asking...
-    broke = 0  # the first step that failed or was refused
-    broke_refused = False
+    failures: list[tuple[int, bool, dict]] = []  # (number, refused, step), in order
     for number, step in enumerate(steps, 1):
         # Its glob patterns expanded now, once: what is shown, asked about
         # and approved is the argv that runs (the executor leaves an
@@ -145,10 +151,28 @@ def run_steps(
         print_step_header(number, step)
         record = outcome.records[number - 1]
 
+        # `a && b`: b runs only if a ran and succeeded, even if b only reads.
+        before = steps[number - 2] if number > 1 else None
+        if cmdline.chained_to(step, before):
+            status = outcome.records[number - 2].get("status")
+            if status != "ok":
+                record["why"] = f"step {number - 1} " + _WHY.get(status, "did not run")
+                print_status(f"-- not run: {record['why']}; && runs a part only after a success")
+                continue
+
         # After a failure, a step that could change something does not run
         # (it may depend on the failed one); a step that only reads does.
+        # A part after `;` does not depend on the parts before it.
+        broke = next(
+            (
+                (n, refused)
+                for n, refused, failed in failures
+                if not cmdline.same_sequence(step, failed)
+            ),
+            None,
+        )
         if broke and not agent.is_harmless(step):
-            record["why"] = f"step {broke} " + ("was refused" if broke_refused else "failed")
+            record["why"] = f"step {broke[0]} " + ("was refused" if broke[1] else "failed")
             print_status(f"-- not run: {record['why']}; steps that change things do not run after it")
             continue
 
@@ -210,8 +234,7 @@ def run_steps(
                 refused = result.get("status") == "step_refused"
                 record.update(status="refused" if refused else "failed", error=error)
             outcome.failed = True
-            if not broke:
-                broke, broke_refused = number, record["status"] == "refused"
+            failures.append((number, record["status"] == "refused", step))
             continue
         out = result["results"].get(step["id"], {})
         print_step_result(out, verbose=verbose, full=full_output)
@@ -220,6 +243,10 @@ def run_steps(
         outcome.last_output = out
         outcome.outputs.append(out)
     return outcome
+
+
+# Why a part after `&&` did not run, by the status of the part before it.
+_WHY = {"failed": "failed", "refused": "was refused"}
 
 
 def _approve_soft_denial(agent, step: dict, ask_soft: bool) -> None:

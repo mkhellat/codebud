@@ -185,11 +185,13 @@ searching files with @command{grep}, checking running processes, and so on.
 @item cmd
 @emph{Required.}  A command string.  The sandbox splits it with
 @code{shlex.split()} and runs it without a shell --- shell operators
-(@code{&&}, @code{>}, @code{$(@dots{})}) are refused.  A pipe between
+(@code{>}, @code{||}, @code{$(@dots{})}) are refused.  A pipe between
 programs (@code{find . -name '*.py' | wc -l}) works: every stage is
 checked as a command of its own, and the result is the last stage's
 output and exit status, with @code{pipestatus} (every stage's status)
-and each stage's standard error labelled (@pxref{The Sandbox}).
+and each stage's standard error labelled (@pxref{The Sandbox}).  A
+planned @code{a && b} or @code{a ; b} runs as separate steps; after
+@code{&&} only if the step before succeeded.
 
 @item network
 @emph{Optional.}  @code{true} if the command needs the internet
