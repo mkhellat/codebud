@@ -121,6 +121,10 @@ a safety policy you can read and change.
   After tools have run, the model is offered only a reply or a plan, not
   a plan error: a small model used it to give up on a plan it could write.
 
+  The model's own "still missing" note goes only to the next planning
+  round; the checking, final answer and review prompts no longer carry
+  it, since a small model echoed it instead of answering.
+
   File steps write only inside the project, never into .git/ or
   .codebud/, and never read your secret files; every plan shows the real
   path, command or query of each step before it runs.

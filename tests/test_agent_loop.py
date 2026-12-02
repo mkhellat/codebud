@@ -178,10 +178,10 @@ def test_assess_more_feeds_the_missing_text_to_the_next_planner_round(agent, mod
     second = model["prompts"][1]
     assert "round 1, step 1: command(ls) -> exit 0" in second
     assert "after round 1, still missing: the contents of a" in second
-    # the assess call after round 2 sees both rounds and the note
+    # the assess call after round 2 sees both rounds, not the note
     last = model["assess_prompts"][1]
     assert "round 2, step 1: command(cat a)" in last
-    assert "after round 1, still missing: the contents of a" in last
+    assert "after round 1, still missing" not in last
     assert "after round" not in model["assess_prompts"][0]
     assert agent.get_history()[-1]["content"].endswith("\na says out cat a.")
     assert "still missing" not in agent.get_history()[-1]["content"]
@@ -760,8 +760,8 @@ def test_a_review_that_asks_for_more_runs_another_round(agent, model):
     turn, _runner, _ = _turn(agent, budget=_reviewing())
     assert turn.reply == "a holds out" and agent.ran == ["ls", "cat a"]
     assert "what a holds" in model["prompts"][1]
-    # the second draft is reviewed again, with the missing note in view
-    assert "what a holds" in model["assess_prompts"][3]
+    # the second draft is reviewed again, without the note
+    assert "what a holds" not in model["assess_prompts"][3]
     assert model["assess_schemas"][3] == llm_stub.REVIEW_SCHEMA
 
 
@@ -828,3 +828,30 @@ def test_prompts_stay_within_the_context_window_at_high_effort(agent, model):
         assert estimate_tokens(prompt) <= num_ctx() - _OUTPUT_RESERVE_TOKENS
     for prompt in model["assess_prompts"]:
         assert estimate_tokens(prompt) <= num_ctx() - _OUTPUT_RESERVE_TOKENS
+
+
+# -- the model's own notes drive only the next round ------------------------------
+
+
+def test_a_note_reaches_only_the_next_planner_round(agent, model):
+    _stub_executor(agent)
+    model["queue"] = [_plan("ls a"), _plan("ls b"), _plan("ls c")]
+    model["assess"] = [_more("note-one"), _more("note-two"), _answer("done")]
+    _turn(agent)
+    planner, assessing = model["prompts"], model["assess_prompts"]
+    assert "note-one" not in planner[0] and "note-two" not in planner[0]
+    assert "note-one" in planner[1] and "note-two" not in planner[1]
+    # round 3: the latest note only, not the older one
+    assert "note-two" in planner[2] and "note-one" not in planner[2]
+    # no assess or final-answer prompt carries a note
+    assert not any("note-one" in p or "note-two" in p for p in assessing)
+
+
+def test_a_review_note_reaches_only_the_next_planner_round(agent, model):
+    _stub_executor(agent)
+    model["queue"] = [_plan("ls"), _plan("cat a")]
+    model["assess"] = [_answer("d1"), {"status": "more", "missing": "review-note"}]
+    model["assess"] += [_answer("d2"), _confirmed()]
+    _turn(agent, budget=_reviewing())
+    assert "review-note" in model["prompts"][1]
+    assert not any("review-note" in p for p in model["assess_prompts"])

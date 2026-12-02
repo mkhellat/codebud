@@ -184,8 +184,10 @@ prompt, which asks for a plan first and makes a small model plan again
 instead of answering.  Ollama is sent a schema (@code{ASSESS_SCHEMA}) that
 allows only @code{@{"status": "answer", "answer": ...@}}, which ends the
 turn with that text, or @code{@{"status": "more", "missing": ...@}}.  The
-@code{missing} note is added to the observations as @samp{after round
-@var{k}, still missing: @dots{}} and the next round plans with it.
+@code{missing} note is added to the observations of the next planner round
+only, as @samp{after round @var{k}, still missing: @dots{}}.  The
+assessment, the final answer and the review never see it, and neither does
+the round after next: the note is the model's own text, and it echoes it.
 Unusable output is treated as @code{more} with no note.
 
 @item
