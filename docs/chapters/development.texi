@@ -124,6 +124,8 @@ tests/
 │                                soft-denied, cleared by naming or approval,
 │                                hard-denied; session-created files
 ├── test_no_shell.py             steps run without a shell: operators refused
+├── test_pipelines.py            a | b without a shell: semantics, every
+│                                check sees every stage
 ├── test_num_ctx.py              explicit, constant num_ctx on every request
 ├── test_output_budget.py        num_predict on every generation, by call kind
 ├── test_ollama_proxy.py         local Ollama reachable despite HTTP_PROXY

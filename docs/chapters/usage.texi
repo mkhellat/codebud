@@ -178,7 +178,10 @@ steps (@pxref{How a Turn Works}).
 If a step fails or is refused, the steps after it that only read still
 run, but any that could change something (a write, a patch, a command
 not known to be read-only) do not; the model sees all of it and can try
-another way.
+another way.  A planned @code{a && b} or @code{a ; b} is shown and run
+as separate steps, each asked about on its own; a part after @code{&&}
+runs only if the one before it succeeded, even if it only reads
+(@pxref{The Sandbox}).
 
 The model's reply goes to standard output (so it can be piped); the plans
 and the step output stay on standard error.  @command{plan} without
@@ -199,7 +202,7 @@ request (the @dfn{observations}) --- and answers with either a reply,
 which ends the turn, or a plan.  The plan's steps run (each through the
 safety engine as always), and what they printed, or why a step or the whole
 plan was refused, becomes an observation for the next round.  So a model
-that read the wrong file, used a pipe, or forgot an argument sees what
+that read the wrong file, used a redirection, or forgot an argument sees what
 happened and can look again.  The output shown to the model is bounded
 and secrets in it are masked (@pxref{Where Data Can Go}).
 
@@ -518,7 +521,9 @@ existed before the session, force pushes, @command{sudo}, undeclared
 package installs and similar steps run only if your request names their
 target or, in a chat, you answer @samp{y} to @samp{Run it anyway? [y/N]};
 sending secrets or files from outside the project never runs
-(@pxref{The Full-Auto Policy}).  Steps still run without a shell.
+(@pxref{The Full-Auto Policy}).  Steps still run without a shell; a
+pipe between programs (@code{a | b}) runs with every stage judged by
+the policy.
 @item @code{plan} @tab Plans are shown but never executed.
 @item @code{edit} @tab Only file tools (@code{file_read}, @code{file_write},
 @code{patch}); shell commands are refused.

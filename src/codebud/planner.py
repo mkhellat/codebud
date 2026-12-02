@@ -12,7 +12,8 @@ linear plan using an LLM. The planner:
 
 2. Calls the LLM to generate a plan
 
-3. Parses and validates the JSON output
+3. Parses and validates the JSON output; a command with `&&` or `;`
+   becomes one step per command first (cmdline.split_sequences)
 
 4. Returns:
    {
@@ -33,7 +34,7 @@ import logging
 from collections.abc import Callable
 from typing import Any
 
-from . import persona, profiles
+from . import cmdline, persona, profiles
 from .llm_stub import PLAN_MAX_TOKENS, LLMUnavailable, call_llm, num_ctx
 from .modes import prompt_note, step_allowed
 
@@ -222,6 +223,10 @@ class LLMPlanner:
         if not self._validate_plan_structure(plan_json):
             return {"status": "plan_error", "error": "LLM returned malformed plan"}
 
+        # `a && b` and `a ; b` become one step per command, before anything
+        # is judged, shown or approved (cmdline.split_sequences).
+        plan_json["plan"] = cmdline.split_sequences(plan_json["plan"])
+
         problems = self._arg_problems(plan_json)
         if problems:
             return {
@@ -409,7 +414,7 @@ CRITICAL RULES:
 6. To run tests use: {{"tool": "command", "args": {{"cmd": "pytest -q"}}}}
 7. To change a few lines in a file use "patch", not "file_write". Never put shell variables or command substitution inside "file_write" content.
 8. Work carefully but get the job done: keep changes inside the project, read a file before changing it, and never delete or overwrite anything the request did not ask for.
-9. Commands run WITHOUT a shell: no pipes (|), redirection (>, >>, <, 2>), && || ;, $(...) or backticks; globs (*.c, */) are expanded as in a shell. One program per step: use its own options (grep -c, find -name), separate steps for separate programs, file_write to save text.
+9. Commands run WITHOUT a shell. Pipes between programs work (a | b; each program is checked); a && b and a ; b run as separate steps; redirection (>, >>, <, 2>), ||, $(...), backticks and sh -c do not. Globs (*.c, */) are expanded as in a shell. Use file_write to save text.
 
 AVAILABLE TOOLS:
 {tool_descriptions}

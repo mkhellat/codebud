@@ -3,7 +3,10 @@ tests/test_no_shell.py
 
 Steps run without a shell (the Sandbox splits with shlex and runs the
 program directly), so a plan that uses shell syntax is refused with a
-reason instead of passing the operator to the program as text.
+reason instead of passing the operator to the program as text. The one
+exception, a pipe between programs, is run without a shell too
+(tests/test_pipelines.py): a refused operator inside a stage is still
+refused.
 """
 
 from unittest.mock import MagicMock
@@ -40,7 +43,9 @@ def _step(cmd):
 @pytest.mark.parametrize(
     "cmd",
     [
-        "echo 2+2 | bc",
+        "ls || wc -l",
+        "ls |& wc -l",
+        "ls &",
         "ls > out.txt",
         "ls 2>/dev/null",
         "make && make install",
@@ -48,9 +53,12 @@ def _step(cmd):
         "echo $(whoami)",
         "echo `id`",
         "cat < in.txt",
-        "timeout 5 ls | wc -l",
+        "timeout 5 ls > out",
         "cmd 2>&1",
-        "echo a|wc -l",
+        "echo a|wc -l>out",
+        "ls | wc -l > out",
+        "ls | cat < in",
+        "echo $(id) | wc -l",
         "ls>out",
         "cat<in",
     ],
@@ -100,7 +108,7 @@ def _refusal(cmd):
 def test_shell_refusal_gets_shell_advice_not_allow_list_advice():
     from codebud.cli.errors import explain
 
-    error = _refusal("ls | wc -l")["error"]
+    error = _refusal("ls > out.txt")["error"]
     explanation, fix = explain(error)
     assert "without one" in explanation
     assert "harmless_commands" not in fix
@@ -122,12 +130,12 @@ def test_engagement_scope_rule_still_wins():
 
 
 def test_refusal_message_has_no_double_full_stop():
-    error = _refusal("ls | wc -l")["error"]
+    error = _refusal("ls > out.txt")["error"]
     assert error.endswith("separate steps.")
     assert ".." not in error
 
 
 def test_command_with_control_characters_is_shown_escaped():
-    error = _refusal("find . -printf '%f\n\t' | sort")["error"]
+    error = _refusal("find . -printf '%f\n\t' > out")["error"]
     assert "\n" not in error and "\t" not in error
     assert "'%f\\n\\t'" in error

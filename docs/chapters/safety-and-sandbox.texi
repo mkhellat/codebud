@@ -368,10 +368,13 @@ the policy cannot see (@code{tar --to-command}, @code{env -S},
 true}) whose arguments carry a secret, or that uploads (@code{curl -T},
 @code{-d @@}, @code{-F @dots{}@@}, @command{scp}/@command{rsync} to a
 host, @code{wget --post-file}) a file outside the project or a credential
-file; a web search whose query carries a secret
+file; a network pipeline whose earlier stage names such a file (its
+output flows to the next stage: @code{cat ~/x | curl -d @@- @dots{}}); a
+web search whose query carries a secret
 @item No Shell @tab hard @tab a shell run with @option{-c}, @code{su -c},
 @command{watch} without @option{-x}, @command{sed}'s @code{e} command,
-@command{awk}'s @code{system()} and pipes: steps have no shell
+@command{awk}'s @code{system()} and pipes inside @command{awk}: steps
+have no shell (a pipe between programs is judged stage by stage)
 @item Catastrophic @tab hard @tab powering off, wiping a disk,
 recursively deleting a vital directory --- refused in every mode
 @end multitable
@@ -390,7 +393,8 @@ turn; and the steps you approved in this turn.  A new chat, or
 
 @subheading Unchanged in full-auto
 
-Steps still run without a shell (pipes, redirections and command
+Steps still run without a shell (a pipe between programs is run by
+Codebud, every stage judged by these rules; redirections and command
 substitution are refused); @file{confine.py} keeps the file tools inside
 the project and away from secrets; catastrophic commands, your own
 @file{refused_arguments.json}, the forensic tool rules, the engagement
@@ -522,28 +526,73 @@ enforced by @code{subprocess.run(timeout=10)}.  A timed-out command
 returns @code{returncode=1} with the message
 @samp{Command timed out after 10 seconds}.
 
-@strong{No shell expansion.}  The command string is split with
+@strong{No shell.}  The command string is split with
 @code{shlex.split()} and passed as a list to @code{subprocess.run()}.
-Shell metacharacters (@code{&&}, @code{|}, @code{;}, @code{>}) are treated
-as literal argument characters, not operators, so @code{ls; rm -rf ~} is
-just @command{ls} with two odd arguments.  Pipelines are not supported:
-@code{sh} is not on the allow-list.
+No shell ever runs: @code{sh}, @code{bash} and the like are not on the
+allow-list, and @code{sh -c} is a hard deny in full-auto.
 
-Because a program would receive such an operator as plain text (a plan
-that ran @code{echo 2+2 | bc} would print @samp{2+2 | bc}), a step whose
-words include a standalone shell operator (@code{|}, @code{&&},
-@code{;}, @code{>}, @code{2>&1}, @code{<}, @dots{}) or a command
-substitution (@code{$(@dots{})}, backticks) is refused, with the reason
-that steps run without a shell.  Pipes, redirection, @code{&&},
-@code{;} and command substitution are not interpreted: use one
-program per step and its own options.  A word that merely contains such
+Because a program would receive a shell operator as plain text (a plan
+that ran @code{ls > out} would hand @command{ls} the arguments @samp{>}
+and @samp{out}), a step whose words include a standalone shell operator
+(@code{||}, @code{&}, @code{>}, @code{>>}, @code{2>&1}, @code{<}, a
+here-document @code{<<}, @code{|&}, @dots{}) or a substitution
+(@code{$(@dots{})}, backticks, @code{<(@dots{})}) is refused, with the
+reason that steps run without a shell.  A word that merely contains such
 a character, like @code{grep 'a|b'}, is an ordinary argument.
+
+@cindex pipelines
+@strong{Pipelines.}  The one operator Codebud runs itself is the pipe
+between programs: @code{find src -name '*.py' | wc -l}.  The command is
+cut at every unquoted @code{|} into stages (@file{src/codebud/cmdline.py}),
+and every check judges each stage exactly as if it were a step of its
+own: the allow-list and the always-refused arguments, the catastrophic
+commands, the full-auto policy's soft and hard denies, the engagement
+scope guard and any registered check, the integrity pins, the safe
+configuration @command{git} runs with, and isolation.  One refused stage
+refuses the whole step, and the reason names it (@samp{stage 2 of 3
+(`sort -u`): @dots{}}).  A pipeline is powerful if any stage is, and
+harmless (run without asking in a later round) only if every stage is; a
+full-auto approval is the whole step's, as shown.  The step's
+@code{"network": true} applies to every stage, and in full-auto a
+network pipeline whose earlier stage reads a file outside the project or
+a credential is refused (Data Exfiltration): judged alone each stage is
+harmless, together they upload it.  The Sandbox then starts
+the stages with an OS pipe from each one's standard output to the next
+one's standard input --- the data never passes through Codebud, so a
+large output cannot stall them --- each stage in its own isolation
+wrapper (one @command{bwrap} per program, with the same binds and
+environment as a single command).  The step's result is the last stage's
+output and exit status (POSIX, no @code{pipefail}), every stage's
+standard error labelled with its stage, and @code{pipestatus}, the exit
+status of each stage.  The step's timeout covers the whole pipeline:
+when it runs out, every stage is killed.  Redirections, substitutions
+and every other operator stay refused inside a stage too, and the
+evidence recorder logs a pipeline's stages with the step.
+
+@cindex sequences, @code{&&} and @code{;}
+@strong{@code{&&} and @code{;}.}  A planned @code{make clean && make} or
+@code{ls ; pwd} becomes one step per command, in order, before anything
+is shown, judged or approved: each part is a step like any other,
+judged by every rule above and approved on its own (in ask mode it is
+asked about separately), and the plan shows which planned command it
+came from (@samp{part 2 of 2 of `make clean && make` (after &&)}).  A
+pipe binds tighter: @code{a | b && c} is the pipeline @code{a | b}, then
+@code{c}.  A part after @code{&&} runs only if the part before it ran and
+succeeded --- even a step that only reads, which otherwise still runs
+after a failure: @code{&&} is the plan's own condition --- and is
+recorded as @samp{not run (step 1 failed)}.  A part after @code{;} runs
+whatever became of the parts before it in the same command; a failure of
+another step still stops it like any step that changes things.  The
+model's observations say the planned command ran as separate steps.  A
+step that reaches the safety engine with @code{&&} or @code{;} still in
+it (not through the planner) is refused, as before.
 
 @cindex globbing
 @cindex glob patterns
 @strong{Glob patterns} are expanded the way a POSIX shell expands them,
 without a shell (@file{src/codebud/globbing.py}).  An unquoted word with
-@code{*}, @code{?} or @code{[@dots{}]} becomes the paths it matches,
+@code{*}, @code{?} or @code{[@dots{}]} becomes the paths it matches
+(in each stage of a pipeline),
 sorted, relative to the working directory: @code{ls -d */} lists the
 directories, @code{wc -l src/*.py} counts each Python file.  A quoted
 pattern (@code{'*.c'}, @code{"*.c"}, @code{\*.c}) is passed as it is, and

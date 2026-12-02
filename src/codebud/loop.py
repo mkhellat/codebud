@@ -257,6 +257,9 @@ def step_status(record: dict[str, Any]) -> str:
     status = record.get("status")
     result = record.get("result") or {}
     if status in ("ok", "failed") and "returncode" in result:
+        stages = result.get("pipestatus")
+        if isinstance(stages, list) and len(stages) > 1:  # a pipeline
+            return f"exit {result['returncode']} (stages: {' '.join(map(str, stages))})"
         return f"exit {result['returncode']}"
     if status == "ok":
         return "ok"
@@ -272,6 +275,22 @@ def step_status(record: dict[str, Any]) -> str:
     if record.get("why"):
         return f"not run ({record['why']})"
     return "not run"
+
+
+def _split_note(step: dict[str, Any], number: int) -> str:
+    """For the first part of a planned `a && b` / `a ; b`: that it ran as
+    separate steps (cmdline.split_sequences); "" otherwise."""
+    seq = step.get("sequence")
+    if not isinstance(seq, dict) or seq.get("part") != 1:
+        return ""
+    last = number + int(seq.get("parts", 1)) - 1
+    cmd = " ".join(str(seq.get("cmd", "")).split())
+    if len(cmd) > _SUMMARY_LIMIT:
+        cmd = cmd[: _SUMMARY_LIMIT - 3] + "..."
+    return (
+        f"  (steps {number}-{last} are the planned command `{cmd}`, run as separate "
+        "steps: after && only if the step before succeeded, after ; regardless)"
+    )
 
 
 def _output(record: dict[str, Any]) -> str:
@@ -309,6 +328,9 @@ def format_observations(rounds: list[Round], budget: LoopBudget | None = None) -
         for number, rec in enumerate(r.records, 1):
             summary = step_summary(rec.get("step") or {})
             lines.append(mask(f"round {r.number}, step {number}: {summary} -> {step_status(rec)}"))
+            split = _split_note(rec.get("step") or {}, number)
+            if split:  # `a && b` planned as one step, run as several
+                lines.append(mask(split))
             text, cap = outputs[id(rec)]
             note = (rec.get("result") or {}).get("note")
             if note:  # a fact the tool states about its output (file size)
