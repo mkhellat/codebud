@@ -507,6 +507,7 @@ def _handle_request(state: ChatState, message: str) -> None:
         policy_for_mode(agent.get_mode()),
         review=_review(state),
         verbose=state.args.verbose,
+        ask_soft=True,  # a full-auto soft deny is the user's to approve
     )
     turn = agent.run_turn(
         message, runner, think=common.thinker(state.args), notice=common.print_notice

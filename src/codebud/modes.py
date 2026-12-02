@@ -8,8 +8,11 @@ only described to the model:
 - ask  (default) review the plan, then approve each step
 - auto           review the plan once; its steps then run without prompts,
                  except powerful commands, which still ask
-- full-auto      no prompts at all; the allow-list and refused arguments
-                 still apply
+- full-auto      no prompts; any program may run except what the
+                 full-auto policy stops (codebud/autopolicy.py, modelled
+                 on Claude Code's auto mode defaults): a soft deny runs
+                 only if the request names its target or the user
+                 approves it in chat, a hard deny never
 - plan           plans are shown but never executed
 - edit           only file tools (file_read, file_write, patch); no commands
 """
@@ -33,9 +36,18 @@ def step_allowed(mode: str, step: dict[str, Any]) -> bool:
 def prompt_note(mode: str) -> str:
     """Text added to the planner prompt for ``mode`` ('' if none).
 
-    Only modes that restrict the tools add text, so the prompt (and
-    Ollama's cached prefix) is unchanged in ask, auto and plan modes.
+    Only edit and full-auto add text, so the prompt (and Ollama's cached
+    prefix) is unchanged in ask, auto and plan modes. Full-auto says that
+    the command lists do not limit it.
     """
+    if mode == "full-auto":
+        return (
+            "MODE: full-auto. Any program may run, not only the listed commands; "
+            "still one program per step, without a shell. Deleting or overwriting files "
+            "that existed before this session, force pushes, sudo, undeclared package "
+            "installs and similar risky steps are stopped unless the user's request names "
+            "the target.\n\n"
+        )
     if mode == "edit":
         return (
             f"MODE: edit. Only these tools may be used: {', '.join(EDIT_TOOLS)}. "
