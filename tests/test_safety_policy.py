@@ -203,7 +203,7 @@ def test_planner_reports_a_refused_step_instead_of_chatting(monkeypatch):
         ],
     }
     monkeypatch.setattr(
-        planner_mod, "call_llm", lambda prompt, on_chunk=None, schema=None: json.dumps(plan)
+        planner_mod, "call_llm", lambda prompt, on_chunk=None, schema=None, max_tokens=None: json.dumps(plan)
     )
     result = planner_mod.LLMPlanner(registry, _engine()).generate_plan("clean up")
     assert result["status"] == "plan_refused"
@@ -225,7 +225,7 @@ def test_plan_with_non_object_args_is_malformed(monkeypatch):
         "plan": [{"id": "s", "description": "d", "tool": "command", "args": "rm -rf /"}],
     }
     monkeypatch.setattr(
-        planner_mod, "call_llm", lambda prompt, on_chunk=None, schema=None: json.dumps(plan)
+        planner_mod, "call_llm", lambda prompt, on_chunk=None, schema=None, max_tokens=None: json.dumps(plan)
     )
     result = planner_mod.LLMPlanner(registry, _engine())._attempt("prompt")
     assert result == {"status": "plan_error", "error": "LLM returned malformed plan"}

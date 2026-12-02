@@ -176,7 +176,7 @@ def test_later_round_schema_has_no_plan_error():
 def test_generate_plan_schema_depends_on_observations(monkeypatch):
     seen = []
 
-    def attempt(prompt, on_chunk=None, schema=None):
+    def attempt(prompt, on_chunk=None, schema=None, max_tokens=None):
         seen.append(schema)
         return {"status": "reply", "reply": "x"}
 

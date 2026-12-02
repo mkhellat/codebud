@@ -168,7 +168,7 @@ def _captured_plain_prompt(monkeypatch, **kwargs):
 
     sent = []
     monkeypatch.setattr(
-        llm_stub, "call_llm", lambda prompt, on_chunk=None, schema=None: sent.append(prompt) or ""
+        llm_stub, "call_llm", lambda prompt, on_chunk=None, schema=None, max_tokens=None: sent.append(prompt) or ""
     )
     llm_stub.call_llm_plain("how does alpha work?", **kwargs)
     return sent[0]

@@ -146,7 +146,7 @@ class TestRetryLogic:
         call_count = [0]
         good = json.dumps(_good_plan())
 
-        def fake_llm(prompt, timeout=600.0, on_chunk=None, schema=None):
+        def fake_llm(prompt, timeout=600.0, on_chunk=None, schema=None, max_tokens=None):
             call_count[0] += 1
             return good
 
@@ -165,7 +165,7 @@ class TestRetryLogic:
         ]
         call_count = [0]
 
-        def fake_llm(prompt, timeout=600.0, on_chunk=None, schema=None):
+        def fake_llm(prompt, timeout=600.0, on_chunk=None, schema=None, max_tokens=None):
             resp = responses[call_count[0]]
             call_count[0] += 1
             return resp
@@ -180,7 +180,7 @@ class TestRetryLogic:
         """If both attempts return invalid JSON, plan_error is returned."""
         planner = LLMPlanner(_make_registry(), _make_safety())
 
-        def fake_llm(prompt, timeout=600.0, on_chunk=None, schema=None):
+        def fake_llm(prompt, timeout=600.0, on_chunk=None, schema=None, max_tokens=None):
             return "not json at all"
 
         with patch("codebud.planner.call_llm", fake_llm):
@@ -194,7 +194,7 @@ class TestRetryLogic:
         planner = LLMPlanner(_make_registry(), _make_safety())
         call_count = [0]
 
-        def fake_llm(prompt, timeout=600.0, on_chunk=None, schema=None):
+        def fake_llm(prompt, timeout=600.0, on_chunk=None, schema=None, max_tokens=None):
             call_count[0] += 1
             return ""
 
@@ -222,7 +222,7 @@ class TestRetryLogic:
         planner = LLMPlanner(_make_registry(), _make_safety())
         received = {}
 
-        def fake_llm(prompt, timeout=600.0, on_chunk=None, schema=None):
+        def fake_llm(prompt, timeout=600.0, on_chunk=None, schema=None, max_tokens=None):
             received["on_chunk"] = on_chunk
             return json.dumps(_good_plan())
 
@@ -362,7 +362,7 @@ class TestConversationHistory:
         planner = LLMPlanner(_make_registry(), _make_safety())
         captured = {}
 
-        def fake_llm(prompt, timeout=600.0, on_chunk=None, schema=None):
+        def fake_llm(prompt, timeout=600.0, on_chunk=None, schema=None, max_tokens=None):
             captured["prompt"] = prompt
             return json.dumps(_good_plan())
 
