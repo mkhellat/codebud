@@ -170,3 +170,49 @@ def test_core_records_the_summaries(tmp_path, monkeypatch):
     monkeypatch.setattr(agent.planner, "generate_plan", lambda *a, **k: plan)
     agent.handle_user_message("list files")
     assert agent.get_history()[-1] == {"role": "assistant", "content": "planned: command(ls -la)"}
+
+
+# --- one tag per turn (the rounds of a turn share Ollama's prompt cache) ------
+
+
+def _tag_of(prompt):
+    return re.search(r"<<CONTEXT ([0-9a-f]{12})>>", prompt).group(1)
+
+
+def test_a_given_tag_is_used_and_no_tag_still_draws_a_fresh_one():
+    fixed = context.format_context([_hit("x = 1\n")], 1000, tag="0123456789ab")
+    assert "<<CONTEXT 0123456789ab>>" in fixed
+    assert context.context_block([_hit("x = 1\n")], tag="0123456789ab") == fixed
+    first = context.format_context([_hit("x = 1\n")], 1000)
+    second = context.format_context([_hit("x = 1\n")], 1000)
+    assert _tag_of(first) != _tag_of(second)
+
+
+def test_rounds_of_one_turn_render_the_same_context_and_a_new_turn_a_new_tag(monkeypatch):
+    from codebud.core import AgentCore
+
+    monkeypatch.setattr("codebud.core.prewarm_model", lambda: None)
+    monkeypatch.setattr("codebud.core.ModelHeartbeat.start", lambda self: None)
+    monkeypatch.setattr("codebud.core.ModelHeartbeat.stop", lambda self: None)
+    monkeypatch.setattr("codebud.core.retrieve", lambda message, history=None: [_hit("x = 1\n")])
+    prompts = []
+
+    def fake_attempt(self, prompt, on_chunk=None, schema=None):
+        prompts.append(prompt)
+        return {"status": "reply", "reply": "ok"}
+
+    monkeypatch.setattr(LLMPlanner, "_attempt", fake_attempt)
+    agent = AgentCore()
+    agent.begin_turn("one")
+    agent.plan_round("one")
+    agent.plan_round("one", observations="round 1: ls -> exit 0")
+    agent.begin_turn("two")
+    agent.plan_round("two")
+    agent.close()
+
+    def block(prompt):
+        return prompt[prompt.index("PROJECT CONTEXT") : prompt.index("<<END CONTEXT")]
+
+    assert len(prompts) == 3
+    assert block(prompts[0]) == block(prompts[1])
+    assert _tag_of(prompts[2]) != _tag_of(prompts[0])

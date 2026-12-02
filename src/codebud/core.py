@@ -22,6 +22,7 @@ This file contains no UI logic. It is purely the internal agent brain.
 
 import json
 import os
+import secrets
 from collections.abc import Callable
 from typing import Any
 
@@ -96,6 +97,7 @@ class AgentCore:
         # Project-index chunks retrieved for the last request (phase 9), and
         # whether to retrieve at all (CODEBUD_RAG, --no-rag, /rag on|off).
         self.last_context: list = []
+        self.context_tag: str = ""
         self._rag = rag_enabled()
 
         # Rolling conversation history: list of {"role": "user"|"assistant", "content": str}
@@ -190,6 +192,9 @@ class AgentCore:
         self.last_user_message = message
         # Project context from the index, if the project has one (phase 9).
         self.last_context = retrieve(message, history=self._history) if self._rag else []
+        # One fence tag for the whole turn: the context block then reads the
+        # same in every round, and Ollama's prompt cache can reuse it.
+        self.context_tag = secrets.token_hex(6)
         self._history.append({"role": "user", "content": message})
 
     def plan_round(
@@ -212,6 +217,7 @@ class AgentCore:
             history=self._history[:-1],  # exclude this turn's request
             context_hits=self.last_context,
             observations=observations,
+            context_tag=self.context_tag or None,
         )
         if plan_output.get("status") != "plan_error" or observations:
             return plan_output
@@ -220,7 +226,7 @@ class AgentCore:
                 request,
                 history=self._history[:-1],
                 on_chunk=on_chunk,
-                context_block=context_block(self.last_context),
+                context_block=context_block(self.last_context, tag=self.context_tag or None),
             )
         except LLMUnavailable as exc:
             return {"status": "llm_unavailable", "error": str(exc)}
