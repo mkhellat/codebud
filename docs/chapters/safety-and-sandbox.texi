@@ -534,7 +534,7 @@ allow-list, and @code{sh -c} is a hard deny in full-auto.
 Because a program would receive a shell operator as plain text (a plan
 that ran @code{ls > out} would hand @command{ls} the arguments @samp{>}
 and @samp{out}), a step whose words include a standalone shell operator
-(@code{&&}, @code{||}, @code{;}, @code{&}, @code{>}, @code{>>}, @code{2>&1}, @code{<}, a
+(@code{||}, @code{&}, @code{>}, @code{>>}, @code{2>&1}, @code{<}, a
 here-document @code{<<}, @code{|&}, @dots{}) or a substitution
 (@code{$(@dots{})}, backticks, @code{<(@dots{})}) is refused, with the
 reason that steps run without a shell.  A word that merely contains such
@@ -568,6 +568,24 @@ status of each stage.  The step's timeout covers the whole pipeline:
 when it runs out, every stage is killed.  Redirections, substitutions
 and every other operator stay refused inside a stage too, and the
 evidence recorder logs a pipeline's stages with the step.
+
+@cindex sequences, @code{&&} and @code{;}
+@strong{@code{&&} and @code{;}.}  A planned @code{make clean && make} or
+@code{ls ; pwd} becomes one step per command, in order, before anything
+is shown, judged or approved: each part is a step like any other,
+judged by every rule above and approved on its own (in ask mode it is
+asked about separately), and the plan shows which planned command it
+came from (@samp{part 2 of 2 of `make clean && make` (after &&)}).  A
+pipe binds tighter: @code{a | b && c} is the pipeline @code{a | b}, then
+@code{c}.  A part after @code{&&} runs only if the part before it ran and
+succeeded --- even a step that only reads, which otherwise still runs
+after a failure: @code{&&} is the plan's own condition --- and is
+recorded as @samp{not run (step 1 failed)}.  A part after @code{;} runs
+whatever became of the parts before it in the same command; a failure of
+another step still stops it like any step that changes things.  The
+model's observations say the planned command ran as separate steps.  A
+step that reaches the safety engine with @code{&&} or @code{;} still in
+it (not through the planner) is refused, as before.
 
 @cindex globbing
 @cindex glob patterns
