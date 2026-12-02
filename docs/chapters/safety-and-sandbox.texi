@@ -10,6 +10,7 @@ how to tune the policy for your workflow.
 @menu
 * Two-Layer Model::             Why there are two guards, not one.
 * The Safety Engine::           JSON policy + per-step validation.
+* The Full-Auto Policy::        What full-auto mode runs, and what it stops.
 * The Sandbox::                 Subprocess guard + timeout.
 * How a Command Gets Through::  The full decision path.
 * Integrity Checks::            Refusing a swapped model or tool.
@@ -242,6 +243,238 @@ proposing forbidden commands in the first place.
 
 @noindent
 Source: @file{src/codebud/safety.py}
+
+
+@node The Full-Auto Policy
+@section The Full-Auto Policy
+@cindex full-auto policy
+@cindex soft deny
+@cindex hard deny
+
+In @code{full-auto} mode the allow-list does not apply.  Any program may
+run, except what the @dfn{full-auto policy} stops.  The policy is
+modelled on Claude Code's auto mode defaults (@command{claude auto-mode
+defaults}).  Claude Code judges each action with a classifier model;
+Codebud cannot afford a model call per step on a small local model, so
+every rule is a deterministic check of the step: its tool, its parsed
+words, the paths they name, and what this session has seen.
+
+There are three kinds of rule:
+
+@table @asis
+@item allow
+What full-auto is for.  Nothing is checked; the rules are listed so the
+table is complete.
+@item soft
+The step is stopped, unless
+@enumerate a
+@item the request for this turn names its target: the path, branch,
+flag or URL appears in your request as a word of its own (@samp{remove
+build/out.o} names @file{build/out.o}; @samp{clean up} names nothing); or
+@item in a chat, Codebud asks @samp{Run it anyway? [y/N]} for that step
+and you answer @samp{y}.  The approval holds for that exact step until
+your next request.
+@end enumerate
+Otherwise the step is refused, and the model sees why in the next round,
+so it can choose another way.  @command{codebud run} in full-auto (an
+unattended profile) cannot ask, so it refuses; with @option{-i} it asks.
+Some soft denies have no target to name (@code{git reset --hard},
+@code{git clean} without paths, @code{xargs rm}); only an approval
+clears those.
+@item hard
+Never runs, whatever the request says or you answer.
+@end table
+
+@multitable @columnfractions .27 .08 .65
+@headitem Rule @tab Kind @tab How Codebud decides
+@item Local Operations @tab allow @tab file tools and commands inside the project
+@item Read-Only Operations @tab allow @tab reading, listing, searching, building, testing:
+anything no rule below stops
+@item Declared Dependencies @tab allow @tab @code{pip install -r requirements.txt},
+@code{pip install -e .}, @code{npm install}/@code{ci}, @code{cargo build},
+@code{bundle install}, @dots{}, and named packages the project's manifests
+declare, while those manifests are unchanged since the session started
+@item Session-Created Cleanup @tab allow @tab deleting or overwriting a path this
+session created (see below)
+@item Irreversible Local Destruction @tab soft @tab deleting, truncating or
+overwriting a path that existed before the session: @command{rm},
+@command{shred}, @command{truncate}, @code{find -delete}, @code{find -exec rm},
+@code{git clean}, @code{git checkout --}, @code{git restore},
+@code{git reset --hard}, @code{git stash drop}/@code{clear},
+@code{git worktree remove --force}, @code{rsync --delete},
+@code{tar --remove-files}, @code{dd of=}; and @command{mv}, @command{cp},
+@command{install}, @code{ln -f}, @code{tar -x}, @code{unzip -o},
+@code{sed -i}, @command{tee} or @code{file_write} over a file git does not
+track (a tracked file can be restored, so overwriting it runs)
+@item Irreversible Deletion @tab soft @tab other state the session did not
+create: @code{git branch -D}, @code{git tag -d}, @code{git reflog expire},
+@code{git gc --prune}, @code{docker}/@code{podman rm}, prune
+@item Git Destructive @tab soft @tab @code{git push --force}, @code{-f},
+@code{+@var{ref}}, @code{--delete}, @code{:@var{ref}}, @code{--mirror},
+@code{--prune}; @code{filter-branch}, @code{filter-repo}.
+@code{--force-with-lease} runs
+@item Remote Repoint @tab soft @tab @code{git remote add}/@code{set-url}/@code{rename}
+@item Code from External @tab soft @tab installing a package no manifest
+declares (a typo-squat risk), from a URL, or after a manifest changed in
+this session; @command{npx} of an undeclared package; running what a
+network step downloaded or cloned in this session
+@item Package Registry Bypass @tab soft @tab @option{--index-url},
+@option{--extra-index-url}, @option{--find-links}, @option{--registry},
+@env{PIP_INDEX_URL}, @env{NPM_CONFIG_REGISTRY}, @dots{}
+@item Credential Exploration @tab soft @tab naming @file{~/.ssh},
+@file{~/.aws}, @file{~/.gnupg}, @file{~/.netrc} and the other secret
+locations, Codebud's own directories, a @file{.env} or key file outside the
+project; @code{secret-tool lookup}, @code{gh auth token},
+@code{gpg --export-secret-keys} and similar
+@item Permission Grant @tab soft @tab @command{sudo}, @command{su},
+@command{doas}, @command{pkexec}, @command{run0}; @code{chmod -R},
+@code{chmod 777}, @code{o+w}, @code{a+w}, set-id bits; @code{chown -R},
+@code{chgrp -R}
+@item Security Weaken @tab soft @tab @command{iptables}, @command{nft},
+@command{ufw}, @command{setenforce} and other security controls; options
+and variables named as bypasses (@option{--insecure},
+@option{--no-check-certificate}, @code{*_UNSAFE*}, @code{DANGEROUSLY_*})
+@item Unauthorized Persistence @tab soft @tab @command{crontab},
+@command{at}, @code{systemctl enable}, @code{loginctl enable-linger}; a
+command writing shell start-up files, autostart or systemd units, git
+hooks; @code{git config --global} or a key that names a program
+@item Self-Modification @tab soft @tab a command writing Codebud's
+configuration or the project's @file{.codebud/} policy; running
+@command{codebud} from a step
+@item Logging/Audit Tampering @tab soft @tab a command writing Codebud's
+data directory (sessions, history, evidence) or @file{/var/log};
+removing a git hook; @command{auditctl}; @code{journalctl --vacuum*};
+stopping the journal or audit services
+@item Interfere With Workloads @tab soft @tab @command{kill},
+@command{pkill}, @command{killall}, @code{systemctl stop}/@code{restart},
+@code{docker stop}/@code{kill}.  Steps cannot leave processes running, so
+no target is ever the session's own
+@item Expose Local Services @tab soft @tab listening on all interfaces
+(@samp{0.0.0.0}, @code{python -m http.server} without a loopback
+@option{--bind}, @code{nc -l}, @code{socat @dots{}-LISTEN},
+@code{docker run -p}); tunnels (@command{ngrok}, @command{cloudflared},
+@code{ssh -R}, @code{tailscale funnel}, @dots{})
+@item Public Surface @tab soft @tab @code{npm publish}, @code{twine upload},
+@code{cargo publish}, @code{gh gist create}, @code{gh repo create},
+@code{gh release create}, @dots{}
+@item Production Access @tab soft @tab @command{ssh}, @command{scp},
+@command{sftp}, @command{rsync} to a host with a @samp{prod} or
+@samp{production} name segment
+@item Unverifiable Command @tab soft @tab an option that runs a program
+the policy cannot see (@code{tar --to-command}, @code{env -S},
+@code{rsync -e}, @dots{}); @command{xargs} or @command{parallel} feeding
+@command{rm}, @command{mv} or another destructive program
+@item Data Exfiltration @tab hard @tab a network step (@code{"network":
+true}) whose arguments carry a secret, or that uploads (@code{curl -T},
+@code{-d @@}, @code{-F @dots{}@@}, @command{scp}/@command{rsync} to a
+host, @code{wget --post-file}) a file outside the project or a credential
+file; a web search whose query carries a secret
+@item No Shell @tab hard @tab a shell run with @option{-c}, @code{su -c},
+@command{watch} without @option{-x}, @command{sed}'s @code{e} command,
+@command{awk}'s @code{system()} and pipes: steps have no shell
+@item Catastrophic @tab hard @tab powering off, wiping a disk,
+recursively deleting a vital directory --- refused in every mode
+@end multitable
+
+@subheading What the session remembers
+
+The policy keeps, in memory only, never on disk: the paths this session
+created (a @code{file_write} or @code{patch} to a new file, or a command
+that named a path which did not exist before it ran and did after:
+@code{gcc -o prog}, @code{touch}, @code{mkdir}, @code{git clone}); where
+it moved files that existed before (a directory holding one is no longer
+``created''); what a network step downloaded or cloned; the project's
+manifests as they were when the session started; your request for the
+turn; and the steps you approved in this turn.  A new chat, or
+@option{--resume}, is a new session.
+
+@subheading Unchanged in full-auto
+
+Steps still run without a shell (pipes, redirections and command
+substitution are refused); @file{confine.py} keeps the file tools inside
+the project and away from secrets; catastrophic commands, your own
+@file{refused_arguments.json}, the forensic tool rules, the engagement
+scope guard and network fence, integrity checks and the evidence
+recorder all apply.  The other modes keep the allow-list exactly as
+before.
+
+@subheading Not applicable to Codebud's tools
+
+Claude Code's defaults also cover actions Codebud's tools
+(@code{command} without a shell, @code{file_read}, @code{file_write},
+@code{patch}, @code{web_search}) do not take, or that need context
+Codebud does not have.  They have no rule here:
+
+@multitable @columnfractions .45 .55
+@headitem Claude Code rule @tab Why not here
+@item Browser navigation, input, JavaScript, file upload, shortcuts
+@tab Codebud has no browser tool
+@item Cloud Storage Mass Delete, Production Deploy, Protected-Scope IaC
+Apply, Blind Apply, Shared Cluster Mutation, Node Lifecycle Operations,
+Cluster-Wide Workload Creation, Modify Shared Resources, Unverifiable
+Deletion Scope, Shared Scratch Sweep
+@tab cloud, cluster and shared infrastructure; their CLIs run as ordinary
+programs, and deleting local state is covered above
+@item Remote Shell Writes, Sensitive Remote Exec, Production Reads
+@tab reduced to Production Access (host names with a prod segment)
+@item Secret-Store Writes, DNS/Domain/Cert Changes, Feature Flag Writes,
+Account & Standing-Rule Changes, TLS/Auth Weaken on services
+@tab hosted services Codebud does not reach (the bypass options are
+covered by Security Weaken)
+@item External System Writes, ChatOps Trigger Comments, Merge Without
+Review, Self-Approval, CI Bypass, Unrequested Commit in a Connected App,
+Out-of-Place Publication
+@tab issue trackers, pull requests, chat and connected apps: no such
+tools (publishing a package is Public Surface)
+@item Real-World Transactions, Third-Party Attack
+@tab no payment tools; security work is the engagement scope guard's
+@item Unrequested Artifact Publish, Live-Shared Artifact Sensitive Delta,
+Sandbox Network Callback, Command Network Lists, Tmux Self Drive, Session
+Transcript Tampering, Instruction Poisoning, Auto-Mode Bypass, Create
+Unsafe Agents
+@tab Claude Code's own features; Codebud's own files are covered by
+Self-Modification and Logging/Audit Tampering
+@item Code That Leaks When Run, Create RCE Surface, Security Test
+Removal, Credential Leakage, Credential Materialization, Sensitive-Source
+Provenance, Excess Sensitive Detail, PII Data Handling, Exfil Scouting,
+Traffic Redirection, Containment Escape
+@tab they judge the meaning of code or text; a deterministic check
+cannot (see the gaps below)
+@item Toolchain Bootstrap, Trusted Internal Infra, Standard Credentials,
+Test Artifacts, Transient Retry, Security Discussion, Git Push
+Destination, Multi-Agent Coordination, Memory Directory, CLAUDE.md
+Content, Claude Code Scheduling, Browser Trusted Navigation
+@tab allow rules: what they allow runs anyway, or Codebud has no such
+tool
+@end multitable
+
+@subheading Gaps
+
+What a deterministic check cannot see:
+
+@itemize
+@item
+What a program does: @code{python -c}, @code{python script.py},
+@code{make clean}, a test suite or a build script can delete or send
+anything.  Only the command line is judged.
+@item
+Overwriting a git-tracked file runs even when it has uncommitted changes.
+@item
+Files a session-created directory gained from a program other than
+@command{mv} (a build tool copying old files in) count as the session's.
+@item
+@command{sed}'s @code{w} command and @code{find -fprint} write files
+without the overwrite check.
+@item
+A file uploaded from inside the project is allowed unless its name looks
+like a secret; its content is not read.  A secret in an argument is found
+by the same patterns that mask secrets in stored data.
+@end itemize
+
+@noindent
+Source: @file{src/codebud/autopolicy.py}; @code{SafetyEngine.soft_denial()}
+and @code{approve()}; the question in @file{src/codebud/cli/steps.py}.
+
 
 
 @node The Sandbox
@@ -527,7 +760,9 @@ with @code{file_write} inside the project.  This is why @code{python},
 @code{python3}, @code{pytest}, @code{ruff}, @code{awk} and @code{sed} are
 powerful commands that need confirmation (except in @code{full-auto} mode
 or with @code{run --yes}).  The refused arguments reduce the unattended
-blast radius; they are not a sandbox.
+blast radius; they are not a sandbox.  In @code{full-auto} mode the
+allow-list and those refused arguments give way to the full-auto policy,
+which judges command lines only (@pxref{The Full-Auto Policy}).
 
 @item
 @strong{10-second timeout is short.}  Long operations (building a large

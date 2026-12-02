@@ -384,7 +384,8 @@ the model sees the reason in the next round and can plan again.
 
 Other modes change these prompts: @code{auto} runs the steps after the
 plan is approved and asks only before powerful commands and web searches,
-@code{full-auto} asks nothing, and @code{plan} never runs anything
+@code{full-auto} asks nothing except about a step the full-auto policy
+stops (@pxref{The Full-Auto Policy}), and @code{plan} never runs anything
 (@pxref{Agent Modes}).
 
 To end the session, type @samp{quit}, @samp{exit}, @samp{q},
@@ -502,11 +503,17 @@ per-step prompts, except powerful commands (code runners such as
 @code{pytest}, file-changing commands such as @code{cp}) and web searches
 (which send their query off the machine), which still ask
 @samp{Run it? [y/N]}.
-@item @code{full-auto} @tab No prompts at all: the plan runs as soon as it
-is made, powerful commands and web searches included (each query is still
-printed).  For when you do not want to be
-interrupted.  The allow-list and refused arguments still apply, so
-commands outside the lists are still rejected.
+@item @code{full-auto} @tab No prompts: the plan runs as soon as it is
+made, powerful commands and web searches included (each query is still
+printed).  For when you do not want to be interrupted.  The allow-list
+does not apply: any program may run (@command{du}, compilers,
+@command{make}, @code{python -c}, @code{find -exec}) unless the
+@dfn{full-auto policy} stops it.  Deleting or overwriting files that
+existed before the session, force pushes, @command{sudo}, undeclared
+package installs and similar steps run only if your request names their
+target or, in a chat, you answer @samp{y} to @samp{Run it anyway? [y/N]};
+sending secrets or files from outside the project never runs
+(@pxref{The Full-Auto Policy}).  Steps still run without a shell.
 @item @code{plan} @tab Plans are shown but never executed.
 @item @code{edit} @tab Only file tools (@code{file_read}, @code{file_write},
 @code{patch}); shell commands are refused.
@@ -1083,7 +1090,7 @@ mode, privacy level, description and file; @samp{*} marks the active one
 $ codebud profiles
 * default        ask, privacy private         Ask before each step; data stays where you chose.
                  built in
-  unattended     full-auto, privacy trusted   Fully unattended: nothing is asked, steps are not isolated. The allow-list still applies.
+  unattended     full-auto, privacy trusted   Fully unattended: nothing is asked, steps are not isolated. The full-auto policy applies.
                  built in
 
 Your own profiles: /home/you/.config/codebud/profiles/<name>.toml
