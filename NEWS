@@ -109,7 +109,12 @@ a safety policy you can read and change.
 
   Steps run without a shell.  A plan that uses a pipe, redirection,
   && or ; is refused with that reason, instead of the operator being
-  passed to the program as text.
+  passed to the program as text.  Glob patterns are expanded like a
+  POSIX shell would (ls -d */, wc -l src/*.py; quoted or unmatched
+  patterns are passed as written), once, right before the step runs:
+  the safety and full-auto policies, an engagement's scope check and
+  the evidence log judge the expanded words, the step shows
+  "pattern  ->  expansion", and more than 10,000 words are refused.
 
   File steps write only inside the project, never into .git/ or
   .codebud/, and never read your secret files; every plan shows the real
