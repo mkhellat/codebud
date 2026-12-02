@@ -68,11 +68,10 @@ def test_reply_is_returned_as_reply(planner, answers):
 
 
 @pytest.mark.parametrize("bad", ["", "   ", None, 5])
-def test_empty_or_invalid_reply_takes_the_json_retry_path(planner, answers, bad):
+def test_empty_or_invalid_reply_is_a_plan_error_not_a_retry(planner, answers, bad):
     answers["queue"] = [{"status": "reply", "reply": bad}, _reply("hello")]
-    assert planner.generate_plan("hi") == {"status": "reply", "reply": "hello"}
-    assert len(answers["prompts"]) == 2
-    assert '"status":"reply"' in answers["prompts"][1]  # the retry prompt knows the form
+    assert planner.generate_plan("hi")["status"] == "plan_error"
+    assert len(answers["prompts"]) == 1
 
 
 def test_empty_reply_twice_is_a_plan_error(planner, answers):
@@ -109,23 +108,8 @@ def test_allow_list_refusal_is_not_retried(planner, answers):
     assert len(answers["prompts"]) == 1
 
 
-def test_json_retry_then_pipe_is_refused_without_a_third_call(planner, monkeypatch):
-    calls = []
-    outputs = ["not json", json.dumps(_plan("ls | wc")), json.dumps(_plan("ls"))]
-
-    def fake_call(prompt, on_chunk=None, schema=None, max_tokens=None):
-        calls.append(prompt)
-        return outputs.pop(0)
-
-    monkeypatch.setattr(planner_mod, "call_llm", fake_call)
-    assert planner.generate_plan("x")["status"] == "plan_refused"
-    assert len(calls) == 2
-
-
-def test_no_json_retry_once_there_are_observations(planner, monkeypatch):
-    """The minimal retry prompt has no room for observations: a later
-    round's unusable output is reported, and the loop shows it to the
-    model."""
+def test_unusable_output_in_round_one_and_two_is_a_plan_error(planner, monkeypatch):
+    """No context-free retry in any round: one call, a plan_error."""
     calls = []
 
     def fake_call(prompt, on_chunk=None, schema=None, max_tokens=None):
@@ -133,9 +117,13 @@ def test_no_json_retry_once_there_are_observations(planner, monkeypatch):
         return "prose, not JSON"
 
     monkeypatch.setattr(planner_mod, "call_llm", fake_call)
-    result = planner.generate_plan("x", observations="round 1, step 1: command(ls) -> exit 0")
-    assert result == {"status": "plan_error", "error": "LLM returned invalid JSON"}
-    assert len(calls) == 1
+    for obs in ("", "round 1, step 1: command(ls) -> exit 0"):
+        calls.clear()
+        result = planner.generate_plan("x", observations=obs)
+        assert result["status"] == "plan_error"
+        assert "cut off after 15 characters" in result["error"]
+        assert len(calls) == 1
+        assert "OUTPUT ONLY VALID JSON" not in calls[0]
 
 
 # -- the prompt ---------------------------------------------------------------
@@ -165,7 +153,6 @@ def test_prompt_names_the_openai_model_and_omits_an_unknown_one(planner, monkeyp
 
 def test_prompt_has_no_codebud_source_paths(planner):
     assert "src/codebud" not in planner._build_prompt("hi")
-    assert "src/codebud" not in planner._build_retry_prompt("hi")
 
 
 # -- through AgentCore and the CLI --------------------------------------------

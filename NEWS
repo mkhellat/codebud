@@ -57,6 +57,11 @@ a safety policy you can read and change.
   instruction no longer asks for a gap on every answer, which made
   models add a filler one that sometimes contradicted the answer.
 
+  Output that is not a complete plan (usually cut off) is no longer
+  retried with a short prompt that lacked the history and the project,
+  which made small models invent placeholder plans.  It becomes a round
+  the model sees next time, like a refused plan.
+
   When an output is cut for the model, it is told how much is shown of
   how many characters; a file read also states the file's size and lines.
 

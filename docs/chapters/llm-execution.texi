@@ -897,9 +897,8 @@ prefill: 230s | gen: 41s | total: 271s | tokens: 45 | 1.1 t/s
 
 @code{_call_ollama()} joins all chunks into the full string.  The planner
 calls @code{json.loads()}, validates the structure, and returns the plan.
-(Had the output not been valid JSON, the planner would retry once with a
-shorter, stricter prompt, and if that failed too, Codebud would answer with
-a plain conversational reply instead of a plan.)
+(Had the output not been valid JSON, the planner would report a
+@code{plan_error}, which the loop shows to the model in the next round.)
 The CLI then passes each approved step to @code{Executor.execute_plan()},
 which runs @command{ls -la} in the sandbox and prints the result.
 
@@ -1130,7 +1129,7 @@ with each model type.
 @item Generation @tab Token counter: @code{tokens: 23 | 10 t/s} @tab Token counter: @code{tokens: 847 | 4.8 t/s}
 @item End of gen. @tab @code{"done":true} after ~45 tokens @tab @code{"done":true} after ~4000 tokens
 @item Total time @tab ~35 s cold, ~8 s warm (2026-10-24) @tab ~815s (13.5 minutes)
-@item Planner result @tab Valid JSON plan @tab Not valid JSON (output starts with @code{<think>}); after one retry Codebud falls back to a plain chat reply
+@item Planner result @tab Valid JSON plan @tab Not valid JSON (output starts with @code{<think>}); the planner reports a plan_error and the loop shows it to the model in the next round
 @end multitable
 
 @noindent
@@ -1295,9 +1294,8 @@ src/codebud/cli/run.py cmd_run / cli/chat.py cmd_chat
                   → json.loads(full_output)
                   → _validate_plan_structure(plan_json), arguments,
                     mode and safety  [refused / invalid → observation]
-                  [invalid JSON, round 1 only: one retry with
-                   _build_retry_prompt()]
-              [round 1 planner failed: call_llm_plain() → plain reply]
+                  [invalid JSON, any round: plan_error → observation;
+                   OpenAI only, round 1: call_llm_plain() → plain reply]
           → reply → AgentCore.end_turn(history entry); done
           → plan  → execute(round, steps, first)  [RoundRunner]
               → for each approved step:
