@@ -567,7 +567,10 @@ standard error labelled with its stage, and @code{pipestatus}, the exit
 status of each stage.  The step's timeout covers the whole pipeline:
 when it runs out, every stage is killed.  Redirections, substitutions
 and every other operator stay refused inside a stage too, and the
-evidence recorder logs a pipeline's stages with the step.
+evidence recorder logs a pipeline's stages with the step.  A step never
+reads Codebud's standard input (it is your terminal): the first stage of
+a command or pipeline gets an empty one, so @command{wc -l} with no file
+prints 0 at once instead of waiting for the keyboard.
 
 @cindex sequences, @code{&&} and @code{;}
 @strong{@code{&&} and @code{;}.}  A planned @code{make clean && make} or

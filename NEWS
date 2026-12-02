@@ -146,6 +146,11 @@ a safety policy you can read and change.
   the evidence log judge the expanded words, the step shows
   "pattern  ->  expansion", and more than 10,000 words are refused.
 
+  A step never reads codebud's standard input (your terminal in a chat):
+  its first program gets an empty one, so a step like `wc -l` or `cat`
+  with no file prints nothing and ends at once instead of blocking the
+  chat until the step timeout.
+
   file_read reads every file a glob pattern matches (abdul/*), with the
   same rules, each under a "==> path <==" header; directories are
   skipped and the note lists the files read with their sizes.  Every
