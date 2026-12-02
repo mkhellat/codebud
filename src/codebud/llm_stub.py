@@ -211,6 +211,18 @@ def output_budget(max_tokens: int) -> int:
     return max(1, min(max_tokens, num_ctx() // 2))
 
 
+# How the last call's output ended when it did not end normally: ""
+# (complete, or not known), or why it stopped -- Ollama's own error, the
+# output limit, the time limit.  The planner says it when the output is
+# not a usable plan, instead of guessing.
+_last_end = ""
+
+
+def last_end() -> str:
+    """Why the last call_llm() output stopped early ("" if it did not)."""
+    return _last_end
+
+
 def call_llm(
     prompt: str,
     timeout: float = 600.0,
@@ -234,7 +246,9 @@ def call_llm(
 
     ``schema`` is an optional JSON schema the output must follow. Ollama
     enforces it while generating (the request's ``format`` field), so the
-    output is valid JSON of that shape whatever the model would have said.
+    output follows that shape as far as it goes; it can still stop early
+    (last_end() says why), e.g. when the model closes the JSON inside an
+    unclosed string and Ollama aborts the repeating tokens that follow.
     The OpenAI backend ignores it: structured outputs there need a model
     that supports them and a stricter schema dialect than the one used
     here, and the default model (gpt-3.5-turbo) does not, so its requests
@@ -244,6 +258,8 @@ def call_llm(
     max_tokens); see PLAN_MAX_TOKENS and ANSWER_MAX_TOKENS.
     """
 
+    global _last_end
+    _last_end = ""
     chosen = backend()
     if privacy.level() == "locked":
         if chosen == "openai":
@@ -353,12 +369,23 @@ ASSESS_SCHEMA: dict = {
 # The last call of a turn: only an answer is possible.
 ANSWER_SCHEMA: dict = ASSESS_SCHEMA["anyOf"][0]
 
+# Each instruction states its JSON reply and every choice in it, as the
+# planner prompt does.  The schema alone only masks tokens: a choice the
+# prompt never names gets no probability from the model, and the masked
+# decoding then picks between words the model never considered (measured
+# 2026-12-02: p(answer), p(more) ~ 0 on every assess call, while the
+# model's own judgment -- "error", "success" -- was right).
 ASSESS_INSTRUCTION = (
-    "From these results, either answer the request, or say what is still missing to answer it."
+    "Decide whether these results answer the request. "
+    "Reply with JSON only, in one of two forms:\n"
+    '{"status": "answer", "answer": "<your answer to the request>"} '
+    "if the results hold what the request needs;\n"
+    '{"status": "more", "missing": "<what is still missing>"} if they do not.'
 )
 ANSWER_INSTRUCTION = (
     "Answer the request from these results now; "
-    "if the results do not hold something the request needs, say what."
+    "if the results do not hold something the request needs, say what. "
+    'Reply with JSON only: {"status": "answer", "answer": "<your answer>"}'
 )
 
 
@@ -397,7 +424,7 @@ REVIEW_SCHEMA: dict = {
         {
             "type": "object",
             "properties": {
-                "status": {"const": "corrected"},
+                "status": {"const": "revised"},
                 "answer": {"type": "string", "minLength": 1},
             },
             "required": ["status", "answer"],
@@ -415,7 +442,12 @@ REVIEW_SCHEMA: dict = {
 
 REVIEW_INSTRUCTION = (
     "Check the draft answer against the observations. "
-    "Confirm it, correct it, or say what is still missing."
+    "Reply with JSON only, in one of three forms:\n"
+    '{"status": "confirmed"} if the observations support the draft as it is;\n'
+    '{"status": "revised", "answer": "<the revised answer>"} '
+    "if the observations show it is wrong;\n"
+    '{"status": "more", "missing": "<what is still missing>"} '
+    "if the observations do not hold what the request needs."
 )
 
 
@@ -680,6 +712,11 @@ def list_models() -> list[str]:
         return []
 
 
+def _set_end(why: str) -> None:
+    global _last_end
+    _last_end = why
+
+
 def _call_ollama(
     model: str,
     prompt: str,
@@ -738,15 +775,22 @@ def _call_ollama(
                     timeout,
                     sum(len(c) for c in chunks),
                 )
+                _set_end(f"the call ran past its time limit of {timeout:g} s")
                 break
             if not line:
                 continue
             chunk = _json.loads(line)
+            if chunk.get("error"):  # Ollama stopped the generation
+                logger.warning("Ollama stopped the output: %s", chunk["error"])
+                _set_end(f"Ollama stopped it: {chunk['error']}")
+                break
             text = chunk.get("response", "")
             chunks.append(text)
             if on_chunk is not None and text:
                 on_chunk(text)
             if chunk.get("done"):
+                if chunk.get("done_reason") == "length":
+                    _set_end(f"it reached the output limit of {payload['options']['num_predict']} tokens")
                 break
         return "".join(chunks)
     except Exception as exc:

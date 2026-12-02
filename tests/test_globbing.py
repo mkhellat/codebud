@@ -375,15 +375,34 @@ def test_file_read_pattern_reads_every_match(notes):
     )
 
 
-def test_file_read_pattern_without_match_is_not_found(notes):
+def test_file_read_pattern_without_match_says_so(notes):
+    """Not "File not found: work/*": no file of that name was looked for."""
     from codebud.tools.file_io import FileReadTool
 
     assert FileReadTool().run({"path": "work/*"}) == {
         "stdout": "",
-        "stderr": "File not found: work/*",
+        "stderr": "no file matches the pattern `work/*`",
         "returncode": 1,
     }
     assert globbing.expand_step(read("work/*")) == read("work/*")
+
+
+def test_file_read_path_with_spaces_is_one_pattern(notes):
+    """`alpha/* work/*` is one pattern (as a 3B model wrote it, shell-style);
+    the report says so, so the model can see why nothing was read."""
+    from codebud.tools.file_io import FileReadTool
+
+    result = FileReadTool().run({"path": "alpha/* work/*"})
+    assert result["returncode"] == 1
+    assert result["stderr"] == (
+        "no file matches the pattern `alpha/* work/*` (a path is one pattern; its spaces are part of it)"
+    )
+
+
+def test_file_read_plain_missing_file_is_not_found(notes):
+    from codebud.tools.file_io import FileReadTool
+
+    assert FileReadTool().run({"path": "nope.txt"})["stderr"] == "File not found: nope.txt"
 
 
 def test_file_read_only_directories_matched_is_a_failure(notes):

@@ -163,7 +163,7 @@ class TestRetryLogic:
             result = planner.generate_plan("do something")
 
         assert result["status"] == "plan_error"
-        assert "not a complete plan (cut off after 32 characters)" in result["error"]
+        assert "not valid JSON (32 characters)" in result["error"]
         assert len(prompts) == 1
 
     def test_empty_output_returns_plan_error_immediately(self):

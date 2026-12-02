@@ -635,7 +635,11 @@ A @code{file_read} path follows the same rules: when it has @code{*},
 @code{?} or @code{[} and no file of that literal name exists, every file
 it matches is read, each under a @samp{==> @var{path} <==} header as
 @command{head} prints several files; directories among the matches are
-skipped, and a pattern that matches nothing gives @samp{File not found}.
+skipped, and a pattern that matches nothing gives @samp{no file matches
+the pattern `@var{path}`} (not @samp{File not found}: no file of that name
+was looked for).  A path is one pattern: @samp{a/* b/*} is not two, and
+the message then adds @samp{(a path is one pattern; its spaces are part of
+it)}.
 The step keeps the pattern as its @code{path} and carries the matches in
 its @code{paths}; the confinement check, the full-auto policy, the
 registered checks, the evidence log and an approval all judge those
