@@ -195,11 +195,28 @@ def _is_loopback(base: str) -> bool:
         return False
 
 
+# Output budgets, in tokens, sent as Ollama's num_predict.  Without one a
+# model that degenerates (a 7B once wrote an endless `sed ... | sed ...`
+# chain) generates until the context is full or the 600 s timeout hits.
+# Like the effort levels, this is a resource budget, not a quality rule.
+# A plan or plain reply needs room for a file_write of a small program;
+# an assessment, final answer or review is prose and short.
+PLAN_MAX_TOKENS = 2048
+ANSWER_MAX_TOKENS = 1024
+
+
+def output_budget(max_tokens: int) -> int:
+    """``max_tokens`` capped at half the context window, so a small
+    CODEBUD_NUM_CTX still leaves room for the prompt."""
+    return max(1, min(max_tokens, num_ctx() // 2))
+
+
 def call_llm(
     prompt: str,
     timeout: float = 600.0,
     on_chunk: Callable[[str], None] | None = None,
     schema: dict | None = None,
+    max_tokens: int = PLAN_MAX_TOKENS,
 ) -> str:
     """Send ``prompt`` to the configured LLM and return the raw text output.
 
@@ -222,6 +239,9 @@ def call_llm(
     that supports them and a stricter schema dialect than the one used
     here, and the default model (gpt-3.5-turbo) does not, so its requests
     stay as they were.
+
+    ``max_tokens`` bounds the output (Ollama num_predict, OpenAI
+    max_tokens); see PLAN_MAX_TOKENS and ANSWER_MAX_TOKENS.
     """
 
     chosen = backend()
@@ -233,7 +253,7 @@ def call_llm(
         if is_remote(ollama_base()):
             raise LLMUnavailable(privacy.locked_refusal(f"the Ollama at {ollama_base()}"))
     if chosen == "openai":
-        return _call_openai(prompt)
+        return _call_openai(prompt, max_tokens)
     if chosen != "ollama":
         raise LLMUnavailable(
             f"Unknown CODEBUD_BACKEND '{chosen}': choose ollama or openai "
@@ -253,10 +273,12 @@ def call_llm(
             f"Ollama is not reachable at {ollama_base()}. Prompts are never sent "
             "anywhere else unless you choose CODEBUD_BACKEND=openai."
         )
-    return _call_ollama(ollama_model, prompt, timeout, on_chunk=on_chunk, schema=schema)
+    return _call_ollama(
+        ollama_model, prompt, timeout, on_chunk=on_chunk, schema=schema, max_tokens=max_tokens
+    )
 
 
-def _call_openai(prompt: str) -> str:
+def _call_openai(prompt: str, max_tokens: int = PLAN_MAX_TOKENS) -> str:
     """Send ``prompt`` to OpenAI (only when CODEBUD_BACKEND=openai)."""
     if not os.environ.get("OPENAI_API_KEY"):
         raise LLMUnavailable("CODEBUD_BACKEND=openai but OPENAI_API_KEY is not set.")
@@ -271,6 +293,7 @@ def _call_openai(prompt: str) -> str:
         resp = OpenAI().chat.completions.create(
             model=openai_model(),
             messages=[{"role": "user", "content": prompt}],
+            max_tokens=output_budget(max_tokens),
             **{"temperature": 0.0, **sampling_options()},
         )
     except Exception as exc:  # network, auth, quota...
@@ -303,7 +326,7 @@ def call_llm_plain(
         )
 
     prompt = f"{identity_block(mode)}\n\n{history_lines}{context_block}User: {user_message}\nAssistant:"
-    return call_llm(prompt, on_chunk=on_chunk)
+    return call_llm(prompt, on_chunk=on_chunk, max_tokens=PLAN_MAX_TOKENS)
 
 
 ASSESS_SCHEMA: dict = {
@@ -354,7 +377,12 @@ def call_llm_assess(
     ANSWER_SCHEMA when ``final`` (no more steps can run)."""
     instruction = ANSWER_INSTRUCTION if final else ASSESS_INSTRUCTION
     prompt = answer_prompt(user_message, observations, history, instruction, mode=mode)
-    return call_llm(prompt, on_chunk=on_chunk, schema=ANSWER_SCHEMA if final else ASSESS_SCHEMA)
+    return call_llm(
+        prompt,
+        on_chunk=on_chunk,
+        schema=ANSWER_SCHEMA if final else ASSESS_SCHEMA,
+        max_tokens=ANSWER_MAX_TOKENS,
+    )
 
 
 # The review pass (medium and high effort): one call after the turn has a
@@ -406,7 +434,7 @@ def call_llm_review(
     prompt = answer_prompt(
         user_message, observations, history, REVIEW_INSTRUCTION, draft=draft, mode=mode
     )
-    return call_llm(prompt, on_chunk=on_chunk, schema=REVIEW_SCHEMA)
+    return call_llm(prompt, on_chunk=on_chunk, schema=REVIEW_SCHEMA, max_tokens=ANSWER_MAX_TOKENS)
 
 
 def answer_prompt(
@@ -456,7 +484,7 @@ def summarize_conversation(
         f"{transcript}\n\nSummary:"
     )
     try:
-        return call_llm(prompt, on_chunk=on_chunk).strip()
+        return call_llm(prompt, on_chunk=on_chunk, max_tokens=ANSWER_MAX_TOKENS).strip()
     except LLMUnavailable as exc:
         logger.warning("No summary: %s", exc)
         return ""
@@ -658,6 +686,7 @@ def _call_ollama(
     timeout: float,
     on_chunk: Callable[[str], None] | None = None,
     schema: dict | None = None,
+    max_tokens: int = PLAN_MAX_TOKENS,
 ) -> str:
     """Stream from the Ollama generate endpoint and return the full text.
 
@@ -671,6 +700,8 @@ def _call_ollama(
 
     ``schema``, when given, is sent as the request's ``format``: Ollama
     then constrains the output to that JSON schema.
+
+    ``max_tokens`` is sent as ``num_predict``, so the output is bounded.
     """
     import json as _json
     import time as _time
@@ -679,7 +710,12 @@ def _call_ollama(
         "model": model,
         "prompt": prompt,
         "stream": True,
-        "options": {"temperature": 0, "num_ctx": num_ctx(), **sampling_options()},
+        "options": {
+            "temperature": 0,
+            "num_ctx": num_ctx(),
+            "num_predict": output_budget(max_tokens),
+            **sampling_options(),
+        },
     }
     if schema is not None:
         payload["format"] = schema
@@ -697,7 +733,11 @@ def _call_ollama(
         r.raise_for_status()
         for line in r.iter_lines():
             if _time.monotonic() > deadline:
-                logger.warning("Ollama call exceeded total timeout of %ss", timeout)
+                logger.warning(
+                    "Ollama call exceeded total timeout of %ss (%d characters received)",
+                    timeout,
+                    sum(len(c) for c in chunks),
+                )
                 break
             if not line:
                 continue

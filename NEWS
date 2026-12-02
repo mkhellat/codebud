@@ -36,6 +36,10 @@ a safety policy you can read and change.
   change something still do not.  The model is told why a step did not
   run ("not run (step 1 failed)").
 
+  Every model call has an output limit (2048 tokens for a plan or plain
+  reply, 1024 for an answer), so a model that degenerates into endless
+  output is cut off instead of running until the 10 minute timeout.
+
   A request is played in rounds: the model plans, the steps run, and
   it sees what they printed (masked and bounded) or why a step or plan
   was refused, then replies or plans more steps, up to three rounds (more at a higher effort);
