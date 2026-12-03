@@ -649,9 +649,9 @@ def test_the_observation_says_the_command_became_steps():
 
     agent, outcome = run(["make clean && make"], {"make clean": "failed"})
     text = format_observations([Round(1, [], records=outcome.records)])
-    assert "round 1, step 1: command(make clean) -> exit 1" in text
+    assert "round 1, step 1: $ make clean -> exit 1" in text
     assert "steps 1-2 are the planned command `make clean && make`" in text
-    assert "round 1, step 2: command(make) -> not run (step 1 failed)" in text
+    assert "round 1, step 2: $ make -> not run (step 1 failed)" in text
 
 
 def test_the_plan_shows_the_parts(capsys):

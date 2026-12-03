@@ -173,8 +173,10 @@ rules (@code{AgentCore.confirmation_reason(step)}) in every round.
 
 @item
 @strong{Observations} (@code{loop.format_observations()}): one line per
-step, @samp{round @var{k}, step @var{n}: tool(target) -> status}, with its
-output indented; after a step that wrote or patched a file, what the file
+step, @samp{round @var{k}, step @var{n}: tool(target) -> status} (a command
+as a terminal shows it, @samp{$ @var{cmd}}: asked for the command to find
+the size of a directory'', a 3B model answered with the label
+@samp{command(du -sh .)} itself), with its output indented; after a step that wrote or patched a file, what the file
 now holds or the patch applied (the tool says only @samp{Wrote @var{n}
 bytes}: a 3B model could not see the program it wrote, rewrote it every
 round and answered with code that was not in the file).  The target is the step's path, command or query exactly

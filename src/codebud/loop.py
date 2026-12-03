@@ -92,7 +92,10 @@ FALLBACK_REPLY = (
 
 def step_summary(step: dict[str, Any]) -> str:
     """``tool(target)`` for a plan step, from its arguments: the path of a
-    file tool, a patch's target file, a command line, a search query."""
+    file tool, a patch's target file, a search query; a command as a
+    terminal shows it, ``$ cmd``.  Asked "what is the command to ...", a
+    3B model answered with the label itself, "command(du -sh .)"; shown as
+    "$ du -sh ." it answered "du -sh" (traced 2026-12-03)."""
     from .tools.patcher import patch_target
 
     args = step.get("args") if isinstance(step.get("args"), dict) else {}
@@ -107,6 +110,8 @@ def step_summary(step: dict[str, Any]) -> str:
         target = args.get("query", "")
     else:
         target = ""
+    if tool == "command":
+        return f"$ {_exact(target)}"
     return f"{tool}({_exact(target)})"
 
 
