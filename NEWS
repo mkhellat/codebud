@@ -38,6 +38,11 @@ a safety policy you can read and change.
   the time limit -- not "cut off after N characters", which read as a
   length limit.
 
+  Answers are written as plain text: after a round of steps the model
+  decides in JSON whether the results answer the request, and a second
+  call writes the answer without a schema.  A small model read results
+  worse inside the JSON (it called a listed directory "empty").
+
   A step that wrote or patched a file shows the model what the file now
   holds; it saw only "Wrote N bytes", rewrote the file every round, and
   answered with code that was not in it.
