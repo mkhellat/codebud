@@ -137,19 +137,23 @@ def test_assessment_sends_the_answer_or_more_schema(http):
     answers.append('{"status":"more","missing":"the tests"}')
     llm_stub.call_llm_assess("q", "[step_0] x")
     assert sent[0]["format"] == llm_stub.ASSESS_SCHEMA
-    assert _check({"status": "answer", "answer": "a"}, llm_stub.ASSESS_SCHEMA)
+    assert _check({"status": "answer"}, llm_stub.ASSESS_SCHEMA)
     assert _check({"status": "more", "missing": "m"}, llm_stub.ASSESS_SCHEMA)
     assert not _check({"status": "more", "missing": ""}, llm_stub.ASSESS_SCHEMA)
     assert not _check(_good_plan(), llm_stub.ASSESS_SCHEMA)
 
 
-def test_final_assessment_sends_the_answer_only_schema(http):
+def test_the_answer_is_plain_text_without_a_schema(http):
+    """The 3B answered "The current directory is empty." as a JSON string
+    under the grammar and "contains three subdirectories: abdul, prof, and
+    zz" as plain text, on the same results.  The answer call sends no
+    format; the assessment decides only."""
     sent, answers = http
-    answers.append('{"status":"answer","answer":"done"}')
-    out = llm_stub.call_llm_assess("q", "[step_0] x", final=True)
-    assert sent[0]["format"] == llm_stub.ANSWER_SCHEMA
-    assert json.loads(out) == {"status": "answer", "answer": "done"}
-    assert not _check({"status": "more", "missing": "m"}, llm_stub.ANSWER_SCHEMA)
+    answers.append("The directory holds a, b and c.")
+    out = llm_stub.call_llm_answer("q", "[step_0] x")
+    assert "format" not in sent[0]
+    assert out == "The directory holds a, b and c."
+    assert _check({"status": "answer"}, llm_stub.ASSESS_SCHEMA)
 
 
 def test_openai_ignores_the_schema(monkeypatch):

@@ -62,7 +62,15 @@ def model(monkeypatch):
     """Scripted model answers (dicts dumped as JSON, or raw strings): the
     planner's in ``queue``, the assess/answer calls' in ``assess``; the
     prompts (and assess schemas) it was sent."""
-    state = {"queue": [], "prompts": [], "assess": [], "assess_prompts": [], "assess_schemas": []}
+    state = {
+        "queue": [],
+        "prompts": [],
+        "assess": [],
+        "assess_prompts": [],
+        "assess_schemas": [],
+        "answer_prompts": [],
+        "pending": False,
+    }
 
     def fake_call(prompt, on_chunk=None, schema=None, max_tokens=None):
         state["prompts"].append(prompt)
@@ -70,10 +78,25 @@ def model(monkeypatch):
         return answer if isinstance(answer, str) else json.dumps(answer)
 
     def fake_assess(prompt, on_chunk=None, schema=None, max_tokens=None):
+        # An _answer(text) is two calls now: the decision (JSON, no text)
+        # and the plain answer that follows it; the final call is the plain
+        # answer alone (schema None).
+        if schema is None and state["pending"]:
+            state["pending"] = False
+            state["answer_prompts"].append(prompt)
+            item = state["assess"].pop(0)
+            return item["answer"] if isinstance(item, dict) else item
         state["assess_prompts"].append(prompt)
         state["assess_schemas"].append(schema)
-        answer = state["assess"].pop(0)
-        return answer if isinstance(answer, str) else json.dumps(answer)
+        item = state["assess"][0]
+        is_answer = isinstance(item, dict) and item.get("status") == "answer"
+        if schema is llm_stub.ASSESS_SCHEMA and is_answer:
+            state["pending"] = True
+            return json.dumps({"status": "answer"})
+        state["assess"].pop(0)
+        if schema is None and is_answer:
+            return item["answer"]
+        return item if isinstance(item, str) else json.dumps(item)
 
     monkeypatch.setattr("codebud.planner.call_llm", fake_call)
     monkeypatch.setattr("codebud.llm_stub.call_llm", fake_assess)
@@ -298,7 +321,7 @@ def test_the_rounds_budget_ends_with_a_final_answer_call(agent, model):
     assert model["assess_schemas"] == [
         llm_stub.ASSESS_SCHEMA,
         llm_stub.ASSESS_SCHEMA,
-        llm_stub.ANSWER_SCHEMA,
+        None,
     ]
     final = model["assess_prompts"][2]
     assert final.endswith(f"{llm_stub.ANSWER_INSTRUCTION}\nAssistant:")
@@ -307,10 +330,12 @@ def test_the_rounds_budget_ends_with_a_final_answer_call(agent, model):
     assert llm_stub.ASSESS_INSTRUCTION not in final
 
 
-def test_an_unusable_final_answer_is_the_fallback(agent, model):
+def test_an_empty_final_answer_is_the_fallback(agent, model):
+    """The final answer is plain text: any text is an answer; only an empty
+    one is unusable."""
     _stub_executor(agent)
     model["queue"] = [_plan("ls a")]
-    model["assess"] = ['{"status": "more", "missing": "x"}']
+    model["assess"] = ["   "]
     turn, _runner, _ = _turn(agent, budget=LoopBudget(rounds=1))
     assert turn.status == "fallback" and turn.reply == loop.FALLBACK_REPLY
     assert agent.ran == ["ls a"]
@@ -322,7 +347,7 @@ def test_a_smaller_budget_stops_sooner(agent, model):
     model["assess"] = [_answer("a")]
     turn, _runner, _ = _turn(agent, budget=LoopBudget(rounds=1))
     assert turn.reply == "a"
-    assert model["assess_schemas"] == [llm_stub.ANSWER_SCHEMA]
+    assert model["assess_schemas"] == [None]
 
 
 def test_the_same_plan_again_stops_the_loop(agent, model):
@@ -334,7 +359,7 @@ def test_the_same_plan_again_stops_the_loop(agent, model):
     turn, _runner, notices = _turn(agent)
     assert turn.reply == "Only ls ran."
     assert agent.ran == ["ls"]
-    assert model["assess_schemas"][-1] == llm_stub.ANSWER_SCHEMA
+    assert model["assess_schemas"][-1] == None
     assert any("same plan" in n for n in notices)
 
 
@@ -575,7 +600,7 @@ def test_quit_after_a_step_ran_still_gets_a_reply(agent, model, typed):
     typed["answers"] = ["y", "q"]
     turn, _runner, _ = _turn(agent, policy="ask")
     assert turn.reply == "Only ls ran."
-    assert model["assess_schemas"] == [llm_stub.ANSWER_SCHEMA]
+    assert model["assess_schemas"] == [None]
 
 
 def test_revising_the_first_plan_plans_round_one_again(agent, model, typed):
@@ -795,7 +820,7 @@ def test_the_final_answer_is_reviewed_and_more_cannot_start_a_round(agent, model
     model["assess"] = [_more("b"), _answer("final draft"), _revised("final, revised")]
     turn, _runner, _ = _turn(agent, budget=_reviewing(rounds=2))
     assert turn.reply == "final, revised"
-    assert model["assess_schemas"][-2:] == [llm_stub.ANSWER_SCHEMA, llm_stub.REVIEW_SCHEMA]
+    assert model["assess_schemas"][-2:] == [None, llm_stub.REVIEW_SCHEMA]
 
 
 @pytest.mark.parametrize(
@@ -884,7 +909,7 @@ def test_refused_rounds_do_not_spend_the_rounds_budget(agent, model):
     assert agent.ran == ["ls a", "ls b", "ls c"]  # three rounds ran
     assert len(turn.rounds) == 5 and len(model["prompts"]) == 5
     assert [bool(r.refusal) for r in turn.rounds] == [True, False, True, False, False]
-    assert model["assess_schemas"][-1] == llm_stub.ANSWER_SCHEMA
+    assert model["assess_schemas"][-1] == None
 
 
 def test_consecutive_refusals_end_at_the_wasted_bound(agent, model):
@@ -894,7 +919,7 @@ def test_consecutive_refusals_end_at_the_wasted_bound(agent, model):
     turn, _runner, _ = _turn(agent, budget=LoopBudget(rounds=3, wasted=3))
     assert agent.ran == []
     assert len(model["prompts"]) == 3 and len(turn.rounds) == 3
-    assert model["assess_schemas"] == [llm_stub.ANSWER_SCHEMA]
+    assert model["assess_schemas"] == [None]
     assert turn.reply == "guess"
 
 
@@ -902,7 +927,6 @@ def test_consecutive_refusals_end_at_the_wasted_bound(agent, model):
     "instruction, schema",
     [
         (llm_stub.ASSESS_INSTRUCTION, llm_stub.ASSESS_SCHEMA),
-        (llm_stub.ANSWER_INSTRUCTION, {"anyOf": [llm_stub.ANSWER_SCHEMA]}),
         (llm_stub.REVIEW_INSTRUCTION, llm_stub.REVIEW_SCHEMA),
     ],
 )

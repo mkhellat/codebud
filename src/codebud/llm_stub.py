@@ -349,11 +349,8 @@ ASSESS_SCHEMA: dict = {
     "anyOf": [
         {
             "type": "object",
-            "properties": {
-                "status": {"const": "answer"},
-                "answer": {"type": "string", "minLength": 1},
-            },
-            "required": ["status", "answer"],
+            "properties": {"status": {"const": "answer"}},
+            "required": ["status"],
         },
         {
             "type": "object",
@@ -366,26 +363,28 @@ ASSESS_SCHEMA: dict = {
     ]
 }
 
-# The last call of a turn: only an answer is possible.
-ANSWER_SCHEMA: dict = ASSESS_SCHEMA["anyOf"][0]
-
 # Each instruction states its JSON reply and every choice in it, as the
 # planner prompt does.  The schema alone only masks tokens: a choice the
 # prompt never names gets no probability from the model, and the masked
 # decoding then picks between words the model never considered (measured
 # 2026-12-02: p(answer), p(more) ~ 0 on every assess call, while the
 # model's own judgment -- "error", "success" -- was right).
+#
+# The decision is JSON; the answer itself is plain text, written by its
+# own call (call_llm_answer).  The same 3B model, on the same results,
+# answered "The current directory is empty." when the answer was a JSON
+# string under the grammar, and "The current directory contains three
+# subdirectories: abdul, prof, and zz." as plain text; plain text was as
+# good or better on every answering call traced (2026-12-03).
 ASSESS_INSTRUCTION = (
     "Decide whether these results answer the request. "
     "Reply with JSON only, in one of two forms:\n"
-    '{"status": "answer", "answer": "<your answer to the request>"} '
-    "if the results hold what the request needs;\n"
+    '{"status": "answer"} if the results hold what the request needs;\n'
     '{"status": "more", "missing": "<what is still missing>"} if they do not.'
 )
 ANSWER_INSTRUCTION = (
-    "Answer the request from these results now; "
-    "if the results do not hold something the request needs, say what. "
-    'Reply with JSON only: {"status": "answer", "answer": "<your answer>"}'
+    "Answer the request from these results; "
+    "if the results do not hold something the request needs, say what."
 )
 
 
@@ -394,22 +393,31 @@ def call_llm_assess(
     observations: str,
     history: list[dict[str, str]] | None = None,
     *,
-    final: bool = False,
     on_chunk: Callable[[str], None] | None = None,
     mode: str = "",
 ) -> str:
     """After a round of steps: ask, with an answer-shaped prompt (identity,
     history, the turn's observations, the request), whether the results
-    answer the request. Returns the model's JSON text: ASSESS_SCHEMA, or
-    ANSWER_SCHEMA when ``final`` (no more steps can run)."""
-    instruction = ANSWER_INSTRUCTION if final else ASSESS_INSTRUCTION
-    prompt = answer_prompt(user_message, observations, history, instruction, mode=mode)
-    return call_llm(
-        prompt,
-        on_chunk=on_chunk,
-        schema=ANSWER_SCHEMA if final else ASSESS_SCHEMA,
-        max_tokens=ANSWER_MAX_TOKENS,
-    )
+    answer the request.  Returns the model's JSON text (ASSESS_SCHEMA): a
+    decision only; the answer comes from call_llm_answer."""
+    prompt = answer_prompt(user_message, observations, history, ASSESS_INSTRUCTION, mode=mode)
+    return call_llm(prompt, on_chunk=on_chunk, schema=ASSESS_SCHEMA, max_tokens=ANSWER_MAX_TOKENS)
+
+
+def call_llm_answer(
+    user_message: str,
+    observations: str,
+    history: list[dict[str, str]] | None = None,
+    *,
+    on_chunk: Callable[[str], None] | None = None,
+    mode: str = "",
+) -> str:
+    """The answer to the request from the turn's results, as plain text:
+    the same answer-shaped prompt with ANSWER_INSTRUCTION, no schema.  Used
+    after an assessment said "answer", and as the turn's last call when no
+    round is left."""
+    prompt = answer_prompt(user_message, observations, history, ANSWER_INSTRUCTION, mode=mode)
+    return call_llm(prompt, on_chunk=on_chunk, max_tokens=ANSWER_MAX_TOKENS).strip()
 
 
 # The review pass (medium and high effort): one call after the turn has a
