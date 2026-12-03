@@ -395,3 +395,29 @@ class TestContextBudget:
         prompt = planner._build_prompt("y" * 20000, history=_long_history())
         assert "CONVERSATION HISTORY" not in prompt
         assert "CODEBUD_NUM_CTX" in caplog.text
+
+
+def test_a_repeated_argument_is_a_problem_not_silently_dropped(monkeypatch):
+    """Traced 3B plan: one file_read step with "path" three times.  json
+    keeps the last, so two of three files would vanish without a word."""
+    from codebud import planner as planner_mod
+
+    out = (
+        '{"status": "ok", "plan": [{"id": "step_0", "description": "read project files", '
+        '"tool": "file_read", "args": {"path": "abdul/notes.txt", "path": "prof/syllabus.md", '
+        '"path": "zz/todo.txt"}}]}'
+    )
+    monkeypatch.setattr(planner_mod, "call_llm", lambda *a, **k: out)
+    from tests.test_structured_output import _planner
+
+    result = _planner()._attempt("x")
+    assert result["status"] == "plan_invalid"
+    assert 'step 1 (file_read) gives "path" 3 times' in result["error"]
+    assert "one step per value" in result["error"]
+
+
+def test_distinct_keys_are_no_problem(monkeypatch):
+    from codebud import planner as planner_mod
+
+    obj = planner_mod.json.loads('{"a": 1, "b": 2}', object_pairs_hook=planner_mod._object)
+    assert obj == {"a": 1, "b": 2} and obj.repeated == {}
