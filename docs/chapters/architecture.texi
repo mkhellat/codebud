@@ -239,6 +239,18 @@ the model's @samp{correct} (the draft is right) was completed into it.
 Unusable output is treated as @code{more} with no note.
 
 @item
+@strong{Check round}: after a round in which a step wrote or patched a
+file, and while rounds remain, there is no assessment yet: the next
+planner round gets the note @samp{after round @var{k}, still missing: a
+check that the change works (build it, run it or run its tests)}
+(@code{loop.CHECK_NOTE}), and the model picks the check.  The assessment
+follows the check, so a build error reaches the model as an observation.
+A 3B model checked nothing it wrote --- not from a rule, a worked example,
+or the assessment --- and answered with a C file that did not compile;
+with the note it planned @samp{gcc -o log_calc log_calc.c} and ran the
+program (measured 2026-12-03).
+
+@item
 @strong{Review} (@code{AgentCore.review_round()}, medium and high effort):
 once an assessment or the final call has given a draft answer, one call
 with the answering prompt plus the draft and the instruction to check it
