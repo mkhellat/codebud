@@ -39,8 +39,8 @@ def sent(monkeypatch):
 def test_each_call_kind_sends_its_budget(sent):
     llm_stub.call_llm("plan this")
     llm_stub.call_llm_plain("hello")
-    llm_stub.call_llm_assess("q", "obs", final=False)
-    llm_stub.call_llm_assess("q", "obs", final=True)
+    llm_stub.call_llm_assess("q", "obs")
+    llm_stub.call_llm_answer("q", "obs")
     llm_stub.call_llm_review("q", "obs", "draft")
     llm_stub.summarize_conversation([{"role": "user", "content": "x"}])
     budgets = [p["options"]["num_predict"] for p in sent]

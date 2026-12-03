@@ -92,7 +92,10 @@ FALLBACK_REPLY = (
 
 def step_summary(step: dict[str, Any]) -> str:
     """``tool(target)`` for a plan step, from its arguments: the path of a
-    file tool, a patch's target file, a command line, a search query."""
+    file tool, a patch's target file, a search query; a command as a
+    terminal shows it, ``$ cmd``.  Asked "what is the command to ...", a
+    3B model answered with the label itself, "command(du -sh .)"; shown as
+    "$ du -sh ." it answered "du -sh" (traced 2026-12-03)."""
     from .tools.patcher import patch_target
 
     args = step.get("args") if isinstance(step.get("args"), dict) else {}
@@ -107,6 +110,8 @@ def step_summary(step: dict[str, Any]) -> str:
         target = args.get("query", "")
     else:
         target = ""
+    if tool == "command":
+        return f"$ {_exact(target)}"
     return f"{tool}({_exact(target)})"
 
 
@@ -305,7 +310,28 @@ def _output(record: dict[str, Any]) -> str:
     text = str(result.get("stdout") or "").strip("\n")
     if result.get("stderr"):
         text += "\n[stderr]\n" + str(result["stderr"]).strip("\n")
+    written = _written(record)
+    if written:
+        text += "\n" + written
     return text.strip("\n")
+
+
+def _written(record: dict[str, Any]) -> str:
+    """For a file_write or patch step that succeeded, what it put in the
+    file: the content written, or the patch applied.  The tool says only
+    "Wrote N bytes to path"; a 3B model that wrote a program could not see
+    it, judged the program missing, wrote the file again in every round
+    and finally answered with code from memory that was not in the file
+    (traced 2026-12-03).  Bounded with the other outputs (_fair_caps)."""
+    if record.get("status") != "ok":
+        return ""
+    step = record.get("step") or {}
+    args = step.get("args") if isinstance(step.get("args"), dict) else {}
+    if step.get("tool") == "file_write" and isinstance(args.get("content"), str):
+        return "the file now holds:\n" + args["content"].rstrip("\n")
+    if step.get("tool") == "patch" and isinstance(args.get("patch"), str):
+        return "the patch applied:\n" + args["patch"].rstrip("\n")
+    return ""
 
 
 def format_observations(rounds: list[Round], budget: LoopBudget | None = None) -> str:

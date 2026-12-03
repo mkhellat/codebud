@@ -173,8 +173,14 @@ rules (@code{AgentCore.confirmation_reason(step)}) in every round.
 
 @item
 @strong{Observations} (@code{loop.format_observations()}): one line per
-step, @samp{round @var{k}, step @var{n}: tool(target) -> status}, with its
-output indented.  The target is the step's path, command or query exactly
+step, @samp{round @var{k}, step @var{n}: tool(target) -> status} (a command
+as a terminal shows it, @samp{$ @var{cmd}}: asked for ``the command to find
+the size of a directory'', a 3B model answered with the label
+@samp{command(du -sh .)} itself), with its output indented; after a step
+that wrote or patched a file, what the file now holds or the patch
+applied (the tool says only @samp{Wrote @var{n} bytes}: a 3B model could
+not see the program it wrote, rewrote it every round and answered with
+code that was not in the file).  The target is the step's path, command or query exactly
 as planned, on one line: a newline, tab or carriage return in it is
 written @samp{\n}, @samp{\t}, @samp{\r}, as in the plan's JSON, and
 nothing is cut (a small model copies what it sees: a command shortened to
@@ -203,15 +209,23 @@ observations framed as data, the request, and the instruction to either
 answer from these results or say what is still missing --- not the planner
 prompt, which asks for a plan first and makes a small model plan again
 instead of answering.  Ollama is sent a schema (@code{ASSESS_SCHEMA}) that
-allows only @code{@{"status": "answer", "answer": ...@}}, which ends the
-turn with that text, or @code{@{"status": "more", "missing": ...@}}.  The
+allows only @code{@{"status": "answer"@}} or @code{@{"status": "more",
+"missing": ...@}}: a decision, no answer text.  On @code{answer} a second
+call (@code{llm_stub.call_llm_answer()}) asks the same prompt for the
+answer as plain text, with no schema, and that text ends the turn: the
+same 3B model, on the same results, answered ``The current directory is
+empty.'' inside the JSON and ``The current directory contains three
+subdirectories: abdul, prof, and zz.'' as plain text, and plain text was
+as good or better on every answering call traced (2026-12-03).  The
+second call reuses the cached prompt, so it costs little more than the
+answer text did inside the first.  The
 @code{missing} note is added to the observations of the next planner round
 only, as @samp{after round @var{k}, still missing: @dots{}}.  The
 assessment, the final answer and the review never see it, and neither does
 the round after next: the note is the model's own text, and it echoes it.
 
-The instruction itself shows both JSON forms, and the final call's and the
-review's instructions show theirs.  The schema alone only masks tokens: a
+The instruction itself shows both JSON forms, and the review's instruction
+shows its own.  The schema alone only masks tokens: a
 choice the prompt never names gets almost no probability from the model,
 and the masked decoding then picks between words the model never
 considered.  Measured on the 3B model (2026-12-02), with the old
@@ -240,10 +254,9 @@ the draft stands.  Unusable review output keeps the draft.
 @strong{Stopping}: a reply or an answer ends the turn.  When the rounds
 that ran steps (or the rounds that ran nothing) are used up, a round's plan repeats an earlier one of the turn (no
 progress) or you answer @kbd{q} at a step, one @emph{final call} runs: the
-assessment prompt with the instruction to answer now and say what could
-not be found out, and a schema (@code{ANSWER_SCHEMA}) that allows only an
-answer.  If that gives no answer either, the turn ends with an honest
-fallback text.
+plain answer call (@code{call_llm_answer()}, no schema): answer from these
+results and say what they do not hold.  If that gives no text either, the
+turn ends with an honest fallback text.
 
 @item
 @strong{History} (@code{AgentCore.end_turn}): one assistant entry per
