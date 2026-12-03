@@ -21,6 +21,7 @@ This file contains no UI logic. It is purely the internal agent brain.
 """
 
 import json
+import logging
 import os
 import secrets
 from collections.abc import Callable
@@ -51,6 +52,8 @@ from .safety import SafetyEngine
 from .sandbox import Sandbox
 from .tools.tool_registry import ToolRegistry
 
+logger = logging.getLogger(__name__)
+
 
 def model_integrity_problem(model: str) -> str | None:
     """Why ``model`` may not be used while an integrity manifest exists
@@ -71,6 +74,21 @@ def model_integrity_problem(model: str) -> str | None:
     problems = integrity.check_models(manifest, [model], digests)
     return problems[0] if problems else None
 
+
+
+def project_files_block() -> str:
+    """The PROJECT FILES block for the current project ("" if it cannot
+    be listed): its file names within a share of the context window."""
+    from . import projectmap
+    from .llm_stub import num_ctx
+    from .rag.indexer import project_root
+
+    try:
+        names = projectmap.project_files(project_root())
+    except OSError as exc:
+        logger.info("No project file list: %s", exc)
+        return ""
+    return projectmap.block(names, int(num_ctx() * projectmap.MAP_SHARE))
 
 class AgentCore:
     """
@@ -99,6 +117,7 @@ class AgentCore:
         # whether to retrieve at all (CODEBUD_RAG, --no-rag, /rag on|off).
         self.last_context: list = []
         self.context_tag: str = ""
+        self.project_files: str = ""  # the PROJECT FILES block of the turn
         self._rag = rag_enabled()
 
         # Rolling conversation history: list of {"role": "user"|"assistant", "content": str}
@@ -196,6 +215,9 @@ class AgentCore:
         self.safety.begin_turn(message)
         # Project context from the index, if the project has one (phase 9).
         self.last_context = retrieve(message, history=self._history) if self._rag else []
+        # The project's files by name (projectmap.py): computed once per
+        # turn, so every round of the turn shows the same block.
+        self.project_files = project_files_block()
         # One fence tag for the whole turn: the context block then reads the
         # same in every round, and Ollama's prompt cache can reuse it.
         self.context_tag = secrets.token_hex(6)
@@ -224,6 +246,7 @@ class AgentCore:
             context_hits=self.last_context,
             observations=observations,
             context_tag=self.context_tag or None,
+            project_files=self.project_files,
         )
         if plan_output.get("status") != "plan_error" or observations or backend() != "openai":
             return plan_output

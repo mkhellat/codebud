@@ -364,7 +364,29 @@ results appear under @samp{OBSERVATIONS} and the model responds again.
 @item
 @strong{Few-shot examples} --- worked examples of the format: a command,
 running tests, writing a file, a multi-step read-and-patch task, a
-reply that says what cannot be done, and a direct reply.
+reply that says what cannot be done, and a direct reply.  A small model
+copies them: the read-and-patch example made a 3B model start a question
+about the project with ``read README.md'' (measured: without that example
+@samp{read} fell from 0.29 to below 0.06).  It stays, because without it
+the same model planned edits worse (a plan for a one-line change came
+back unusable); the project's file list below gives the model real names
+instead.
+
+@item
+@strong{Project files} (@code{projectmap.py}) --- the project's file
+names, so the planner names real files instead of guessing: git's view
+of the work tree (else a directory walk), secret-looking and
+@file{.codebudignore}d names left out, as the index chooses its
+candidates; names only, nothing read.  It takes at most 10% of the
+context window: when the full list does not fit, directories are opened
+breadth first while the block fits and the rest are shown as
+@samp{dir/ (N files)}.  The block says it is data; each line starts with
+@samp{- } and control characters in a name are escaped, so a file name
+cannot pose as a line of the prompt.  It is computed once per turn, after
+the mode and before the history, so Ollama's prompt cache still reaches
+through it.  Measured on a 3B model asked what is in a project: with the
+list, @samp{README} left its top choices for the first step (0.25 to
+below 0.05).
 @end enumerate
 
 The planner prompt is used for planning only: the assessment after a round

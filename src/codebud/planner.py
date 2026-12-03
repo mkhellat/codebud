@@ -157,6 +157,7 @@ class LLMPlanner:
         context_hits: list | None = None,
         observations: str = "",
         context_tag: str | None = None,
+        project_files: str = "",
     ) -> dict[str, Any]:
         """Ask the model for a plan or a reply: one round of the turn loop.
 
@@ -167,6 +168,8 @@ class LLMPlanner:
         (codebud.rag.context.retrieve), shown as reference material within
         a quarter of the context window. ``observations`` are this turn's
         step results so far (codebud.loop.format_observations).
+        ``project_files`` is the PROJECT FILES block (codebud.projectmap):
+        the project's file names, so the model can name real files.
         ``context_tag`` fences the context; the same tag in every round of
         a turn keeps the block's text, and so Ollama's prompt cache, stable.
         ``on_chunk`` is forwarded to the LLM backend to drive a live
@@ -184,6 +187,7 @@ class LLMPlanner:
             history=history,
             context_hits=context_hits,
             observations=observations,
+            project_files=project_files,
             context_tag=context_tag,
         )
         schema = round_schema(self.tool_registry.names())
@@ -327,9 +331,11 @@ User: "what does the -r flag of grep do?"
         context_hits: list | None = None,
         observations: str = "",
         context_tag: str | None = None,
+        project_files: str = "",
     ) -> str:
-        """Build the full planning prompt: tools, rules, examples, history,
-        project context, this turn's observations and the request."""
+        """Build the full planning prompt: tools, rules, examples, the
+        project's files, history, project context, this turn's observations
+        and the request."""
 
         # Keep the prompt inside the context window: if it would overflow,
         # drop retrieved chunks (worst first), then the oldest history turns
@@ -350,7 +356,7 @@ User: "what does the -r flag of grep do?"
                 from codebud.rag.context import format_context
 
                 block = format_context(hits, context_budget, tag=context_tag)
-            return self._render_prompt(user_message, window, block, observations)
+            return self._render_prompt(user_message, window, block, observations, project_files)
 
         prompt = render()
         while hits and estimate_tokens(prompt) > budget:
@@ -400,8 +406,13 @@ User: "what does the -r flag of grep do?"
         history: list[dict[str, str]],
         context_block: str = "",
         observations: str = "",
+        project_files: str = "",
     ) -> str:
         """Render the planning prompt for ``user_message`` with ``history``.
+
+        ``project_files`` goes after the examples and the mode, before the
+        history: it changes only when files do, so the cached prefix
+        reaches through it.
 
         ``context_block`` (retrieved project context) and the observations
         go after the history, right before the request: everything above
@@ -444,7 +455,7 @@ When no tool is needed, when the request cannot be done with these tools, or whe
 
 After a plan's steps run, their results (or why a step or plan was refused) appear under OBSERVATIONS and you respond again in the same format: a reply, or a plan for further steps.
 
-{self._FEW_SHOT_EXAMPLES}{mode_block}{history_block}{context_block}{observations_block}Now respond to this request. Output JSON only.
+{self._FEW_SHOT_EXAMPLES}{mode_block}{project_files}{history_block}{context_block}{observations_block}Now respond to this request. Output JSON only.
 
 USER REQUEST: {user_message}
 """

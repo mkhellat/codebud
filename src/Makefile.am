@@ -45,6 +45,7 @@ nobase_python_PYTHON = \
 	codebud/policy.py \
 	codebud/privacy.py \
 	codebud/profiles.py \
+	codebud/projectmap.py \
 	codebud/rag/__init__.py \
 	codebud/rag/chunker.py \
 	codebud/rag/context.py \
