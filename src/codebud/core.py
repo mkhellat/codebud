@@ -33,6 +33,7 @@ from .llm_stub import (
     LLMUnavailable,
     ModelHeartbeat,
     backend,
+    call_llm_answer,
     call_llm_assess,
     call_llm_plain,
     call_llm_review,
@@ -270,32 +271,38 @@ class AgentCore:
         final: bool = False,
         on_chunk: Callable[[str], None] | None = None,
     ) -> dict[str, Any]:
-        """After a round's steps ran: one answer-shaped model call (not the
-        planner prompt) that either answers the request from the
-        observations ({"status": "answer", "answer"}) or says what is still
-        missing ({"status": "more", "missing"}). ``final``: only an answer
-        is possible. Unusable output is {"status": "assess_error"}."""
+        """After a round's steps ran: an answer-shaped model call (not the
+        planner prompt) that decides, as JSON, whether the observations
+        answer the request; if they do, a second call writes the answer as
+        plain text ({"status": "answer", "answer"}); if not, the decision
+        says what is still missing ({"status": "more", "missing"}).
+        ``final``: no decision, only the plain answer.  Unusable output is
+        {"status": "assess_error"}."""
+        history = self._history[:-1]
+        mode = self.safety.mode
         try:
-            raw = call_llm_assess(
-                request,
-                observations,
-                history=self._history[:-1],
-                final=final,
-                on_chunk=on_chunk,
-                mode=self.safety.mode,
+            if not final:
+                raw = call_llm_assess(
+                    request, observations, history=history, on_chunk=on_chunk, mode=mode
+                )
+                try:
+                    out = json.loads(raw)
+                except Exception:
+                    return {"status": "assess_error", "error": "LLM returned invalid JSON"}
+                if not isinstance(out, dict) or out.get("status") not in ("answer", "more"):
+                    return {"status": "assess_error", "error": "LLM returned an unusable assessment"}
+                if out["status"] == "more":
+                    if str(out.get("missing") or "").strip():
+                        return {"status": "more", "missing": str(out["missing"])}
+                    return {"status": "assess_error", "error": "LLM returned an unusable assessment"}
+            text = call_llm_answer(
+                request, observations, history=history, on_chunk=on_chunk, mode=mode
             )
         except LLMUnavailable as exc:
             return {"status": "llm_unavailable", "error": str(exc)}
-        try:
-            out = json.loads(raw)
-        except Exception:
-            return {"status": "assess_error", "error": "LLM returned invalid JSON"}
-        if isinstance(out, dict):
-            if out.get("status") == "answer" and str(out.get("answer") or "").strip():
-                return {"status": "answer", "answer": str(out["answer"])}
-            if not final and out.get("status") == "more" and str(out.get("missing") or "").strip():
-                return {"status": "more", "missing": str(out["missing"])}
-        return {"status": "assess_error", "error": "LLM returned an unusable assessment"}
+        if not text:
+            return {"status": "assess_error", "error": "the model's answer was empty"}
+        return {"status": "answer", "answer": text}
 
     def review_round(
         self,

@@ -38,6 +38,18 @@ a safety policy you can read and change.
   the time limit -- not "cut off after N characters", which read as a
   length limit.
 
+  Answers are written as plain text: after a round of steps the model
+  decides in JSON whether the results answer the request, and a second
+  call writes the answer without a schema.  A small model read results
+  worse inside the JSON (it called a listed directory "empty").
+
+  A step that wrote or patched a file shows the model what the file now
+  holds; it saw only "Wrote N bytes", rewrote the file every round, and
+  answered with code that was not in it.
+
+  Command steps are shown to the model as "$ cmd"; asked for a command,
+  it answered with the old label, "command(du -sh .)".
+
   The planner sees the project's files by name (a PROJECT FILES block,
   secrets and ignored files left out, folded to directory counts in a
   large project), with or without an index: a small model no longer has

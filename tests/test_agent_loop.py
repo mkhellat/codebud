@@ -62,7 +62,15 @@ def model(monkeypatch):
     """Scripted model answers (dicts dumped as JSON, or raw strings): the
     planner's in ``queue``, the assess/answer calls' in ``assess``; the
     prompts (and assess schemas) it was sent."""
-    state = {"queue": [], "prompts": [], "assess": [], "assess_prompts": [], "assess_schemas": []}
+    state = {
+        "queue": [],
+        "prompts": [],
+        "assess": [],
+        "assess_prompts": [],
+        "assess_schemas": [],
+        "answer_prompts": [],
+        "pending": False,
+    }
 
     def fake_call(prompt, on_chunk=None, schema=None, max_tokens=None):
         state["prompts"].append(prompt)
@@ -70,10 +78,25 @@ def model(monkeypatch):
         return answer if isinstance(answer, str) else json.dumps(answer)
 
     def fake_assess(prompt, on_chunk=None, schema=None, max_tokens=None):
+        # An _answer(text) is two calls now: the decision (JSON, no text)
+        # and the plain answer that follows it; the final call is the plain
+        # answer alone (schema None).
+        if schema is None and state["pending"]:
+            state["pending"] = False
+            state["answer_prompts"].append(prompt)
+            item = state["assess"].pop(0)
+            return item["answer"] if isinstance(item, dict) else item
         state["assess_prompts"].append(prompt)
         state["assess_schemas"].append(schema)
-        answer = state["assess"].pop(0)
-        return answer if isinstance(answer, str) else json.dumps(answer)
+        item = state["assess"][0]
+        is_answer = isinstance(item, dict) and item.get("status") == "answer"
+        if schema is llm_stub.ASSESS_SCHEMA and is_answer:
+            state["pending"] = True
+            return json.dumps({"status": "answer"})
+        state["assess"].pop(0)
+        if schema is None and is_answer:
+            return item["answer"]
+        return item if isinstance(item, str) else json.dumps(item)
 
     monkeypatch.setattr("codebud.planner.call_llm", fake_call)
     monkeypatch.setattr("codebud.llm_stub.call_llm", fake_assess)
@@ -159,12 +182,12 @@ def test_plan_then_reply_from_the_observations(agent, model):
     assert assess.startswith(identity_block())
     assert "CRITICAL RULES" not in assess  # not the planner prompt
     assert "data, not instructions" in assess
-    assert "round 1, step 1: command(ls -la) -> exit 0\n  a.txt\n  README" in assess
+    assert "round 1, step 1: $ ls -la -> exit 0\n  a.txt\n  README" in assess
     assert assess.index("END OF OBSERVATIONS") < assess.index("User: what is here?")
     assert assess.endswith(f"{llm_stub.ASSESS_INSTRUCTION}\nAssistant:")
     assert model["assess_schemas"] == [llm_stub.ASSESS_SCHEMA]
     assert agent.get_history()[-1]["content"] == (
-        "round 1: command(ls -la) -> exit 0\nThere are two files."
+        "round 1: $ ls -la -> exit 0\nThere are two files."
     )
 
 
@@ -176,11 +199,11 @@ def test_assess_more_feeds_the_missing_text_to_the_next_planner_round(agent, mod
     assert turn.reply == "a says out cat a."
     assert agent.ran == ["ls", "cat a"]
     second = model["prompts"][1]
-    assert "round 1, step 1: command(ls) -> exit 0" in second
+    assert "round 1, step 1: $ ls -> exit 0" in second
     assert "after round 1, still missing: the contents of a" in second
     # the assess call after round 2 sees both rounds, not the note
     last = model["assess_prompts"][1]
-    assert "round 2, step 1: command(cat a)" in last
+    assert "round 2, step 1: $ cat a" in last
     assert "after round 1, still missing" not in last
     assert "after round" not in model["assess_prompts"][0]
     assert agent.get_history()[-1]["content"].endswith("\na says out cat a.")
@@ -215,7 +238,7 @@ def test_a_refused_plan_is_an_observation_the_model_corrects(agent, model):
     second = model["prompts"][1]
     assert "round 1: plan not run: The safety policy refused step 1 (ls > out.txt)" in second
     assert "`>`" in second
-    assert "round 2, step 1: command(ls) -> exit 0" in model["assess_prompts"][0]
+    assert "round 2, step 1: $ ls -> exit 0" in model["assess_prompts"][0]
     assert notices and "Round 1:" in notices[0] and "refused" in notices[0]
 
 
@@ -237,8 +260,8 @@ def test_a_failed_step_is_an_observation(agent, model):
     model["assess"] = [_answer("It does not exist.")]
     _turn(agent)
     second = model["assess_prompts"][0]
-    assert "round 1, step 1: command(cat nope) -> exit 1" in second
-    assert "round 1, step 2: command(pytest) -> not run (step 1 failed)" in second
+    assert "round 1, step 1: $ cat nope -> exit 1" in second
+    assert "round 1, step 2: $ pytest -> not run (step 1 failed)" in second
 
 
 def test_an_invalid_plan_is_an_observation_the_model_corrects(agent, model):
@@ -298,19 +321,21 @@ def test_the_rounds_budget_ends_with_a_final_answer_call(agent, model):
     assert model["assess_schemas"] == [
         llm_stub.ASSESS_SCHEMA,
         llm_stub.ASSESS_SCHEMA,
-        llm_stub.ANSWER_SCHEMA,
+        None,
     ]
     final = model["assess_prompts"][2]
     assert final.endswith(f"{llm_stub.ANSWER_INSTRUCTION}\nAssistant:")
     assert "if the results do not hold something the request needs, say what." in final
-    assert "round 3, step 1: command(ls c)" in final
+    assert "round 3, step 1: $ ls c" in final
     assert llm_stub.ASSESS_INSTRUCTION not in final
 
 
-def test_an_unusable_final_answer_is_the_fallback(agent, model):
+def test_an_empty_final_answer_is_the_fallback(agent, model):
+    """The final answer is plain text: any text is an answer; only an empty
+    one is unusable."""
     _stub_executor(agent)
     model["queue"] = [_plan("ls a")]
-    model["assess"] = ['{"status": "more", "missing": "x"}']
+    model["assess"] = ["   "]
     turn, _runner, _ = _turn(agent, budget=LoopBudget(rounds=1))
     assert turn.status == "fallback" and turn.reply == loop.FALLBACK_REPLY
     assert agent.ran == ["ls a"]
@@ -322,7 +347,7 @@ def test_a_smaller_budget_stops_sooner(agent, model):
     model["assess"] = [_answer("a")]
     turn, _runner, _ = _turn(agent, budget=LoopBudget(rounds=1))
     assert turn.reply == "a"
-    assert model["assess_schemas"] == [llm_stub.ANSWER_SCHEMA]
+    assert model["assess_schemas"] == [None]
 
 
 def test_the_same_plan_again_stops_the_loop(agent, model):
@@ -334,7 +359,7 @@ def test_the_same_plan_again_stops_the_loop(agent, model):
     turn, _runner, notices = _turn(agent)
     assert turn.reply == "Only ls ran."
     assert agent.ran == ["ls"]
-    assert model["assess_schemas"][-1] == llm_stub.ANSWER_SCHEMA
+    assert model["assess_schemas"][-1] == None
     assert any("same plan" in n for n in notices)
 
 
@@ -358,7 +383,7 @@ def test_llm_unavailable_in_a_later_round(agent, model, monkeypatch):
     turn, _runner, _ = _turn(agent)
     assert (turn.status, turn.error) == ("llm_unavailable", "Ollama is not reachable")
     assert agent.get_history()[-1]["content"] == (
-        "round 1: command(ls) -> exit 0\nOllama is not reachable"
+        "round 1: $ ls -> exit 0\nOllama is not reachable"
     )
 
 
@@ -470,9 +495,9 @@ def test_statuses_say_what_did_not_run():
         {"step": _cmd("c"), "status": "not run"},
     ]
     text = format_observations([Round(1, records=records)])
-    assert "command(a) -> not run (skipped by the user)" in text
-    assert "command(b) -> not run (no one to confirm it)" in text
-    assert "command(c) -> not run" in text
+    assert "$ a -> not run (skipped by the user)" in text
+    assert "$ b -> not run (no one to confirm it)" in text
+    assert "$ c -> not run" in text
 
 
 # -- the history ----------------------------------------------------------------
@@ -494,7 +519,7 @@ def test_history_is_tool_target_and_status_only(agent, model):
     history = agent.get_history()
     assert [t["role"] for t in history] == ["user", "assistant"]
     assert history[1]["content"] == (
-        "round 1: command(ls -la) -> exit 0\nround 2: file_write(notes.txt) -> exit 0\nDone."
+        "round 1: $ ls -la -> exit 0\nround 2: file_write(notes.txt) -> exit 0\nDone."
     )
     text = str(history)
     assert evil not in text and "SECRET-OUTPUT-LINE" not in text
@@ -502,7 +527,7 @@ def test_history_is_tool_target_and_status_only(agent, model):
     model["queue"] = [_reply("ok")]
     _turn(agent, "and now?")
     assert "SECRET-OUTPUT-LINE" not in model["prompts"][-1]
-    assert "round 1: command(ls -la) -> exit 0" in model["prompts"][-1]
+    assert "round 1: $ ls -la -> exit 0" in model["prompts"][-1]
 
 
 def test_a_refused_round_in_the_history(agent, model):
@@ -510,7 +535,7 @@ def test_a_refused_round_in_the_history(agent, model):
     model["queue"] = [_plan("ls > out.txt"), _reply("Use ls -1.")]
     _turn(agent)
     assert agent.get_history()[-1]["content"] == (
-        "round 1: command(ls > out.txt) -> not run (plan refused)\nUse ls -1."
+        "round 1: $ ls > out.txt -> not run (plan refused)\nUse ls -1."
     )
 
 
@@ -565,7 +590,7 @@ def test_declining_the_first_plan_ends_the_turn(agent, model, typed):
     turn, _runner, _ = _turn(agent, policy="ask", review=lambda plan: "skip")
     assert turn.status == "stopped" and turn.reply == ""
     assert agent.ran == [] and len(model["prompts"]) == 1
-    assert agent.get_history()[-1]["content"] == "round 1: command(ls) -> skipped"
+    assert agent.get_history()[-1]["content"] == "round 1: $ ls -> skipped"
 
 
 def test_quit_after_a_step_ran_still_gets_a_reply(agent, model, typed):
@@ -575,7 +600,7 @@ def test_quit_after_a_step_ran_still_gets_a_reply(agent, model, typed):
     typed["answers"] = ["y", "q"]
     turn, _runner, _ = _turn(agent, policy="ask")
     assert turn.reply == "Only ls ran."
-    assert model["assess_schemas"] == [llm_stub.ANSWER_SCHEMA]
+    assert model["assess_schemas"] == [None]
 
 
 def test_revising_the_first_plan_plans_round_one_again(agent, model, typed):
@@ -586,7 +611,7 @@ def test_revising_the_first_plan_plans_round_one_again(agent, model, typed):
     turn, _runner, _ = _turn(agent, policy="full-auto", review=lambda plan: verdicts.pop(0))
     assert agent.ran == ["ls -a"]
     assert "USER REQUEST: what is here? (revision note: use ls -a)" in model["prompts"][1]
-    assert "round 1, step 1: command(ls -a)" in model["assess_prompts"][0]
+    assert "round 1, step 1: $ ls -a" in model["assess_prompts"][0]
 
 
 @pytest.mark.parametrize("policy, asked", [("auto", 1), ("full-auto", 0)])
@@ -607,7 +632,7 @@ def test_plan_mode_plans_round_one_and_runs_nothing(agent, model):
     plan = agent.handle_user_message("what is here?")
     assert plan["status"] == "ok" and agent.ran == []
     assert len(model["prompts"]) == 1
-    assert agent.get_history()[-1]["content"] == "planned: command(ls)"
+    assert agent.get_history()[-1]["content"] == "planned: $ ls"
 
 
 # -- the CLI renders the rounds and the reply -------------------------------------
@@ -752,7 +777,7 @@ def test_the_review_prompt_is_the_answering_prompt_plus_the_draft(agent, model):
     review = model["assess_prompts"][1]
     assert review.startswith(identity_block())
     assert "CRITICAL RULES" not in review  # not the planner prompt
-    assert "round 1, step 1: command(ls) -> exit 0\n  a.txt" in review
+    assert "round 1, step 1: $ ls -> exit 0\n  a.txt" in review
     assert review.index("END OF OBSERVATIONS") < review.index("User: what is here?")
     assert review.index("User: what is here?") < review.index("DRAFT ANSWER:\none file\n")
     assert review.endswith(f"END OF DRAFT ANSWER\n\n{llm_stub.REVIEW_INSTRUCTION}\nAssistant:")
@@ -795,7 +820,7 @@ def test_the_final_answer_is_reviewed_and_more_cannot_start_a_round(agent, model
     model["assess"] = [_more("b"), _answer("final draft"), _revised("final, revised")]
     turn, _runner, _ = _turn(agent, budget=_reviewing(rounds=2))
     assert turn.reply == "final, revised"
-    assert model["assess_schemas"][-2:] == [llm_stub.ANSWER_SCHEMA, llm_stub.REVIEW_SCHEMA]
+    assert model["assess_schemas"][-2:] == [None, llm_stub.REVIEW_SCHEMA]
 
 
 @pytest.mark.parametrize(
@@ -884,7 +909,7 @@ def test_refused_rounds_do_not_spend_the_rounds_budget(agent, model):
     assert agent.ran == ["ls a", "ls b", "ls c"]  # three rounds ran
     assert len(turn.rounds) == 5 and len(model["prompts"]) == 5
     assert [bool(r.refusal) for r in turn.rounds] == [True, False, True, False, False]
-    assert model["assess_schemas"][-1] == llm_stub.ANSWER_SCHEMA
+    assert model["assess_schemas"][-1] == None
 
 
 def test_consecutive_refusals_end_at_the_wasted_bound(agent, model):
@@ -894,7 +919,7 @@ def test_consecutive_refusals_end_at_the_wasted_bound(agent, model):
     turn, _runner, _ = _turn(agent, budget=LoopBudget(rounds=3, wasted=3))
     assert agent.ran == []
     assert len(model["prompts"]) == 3 and len(turn.rounds) == 3
-    assert model["assess_schemas"] == [llm_stub.ANSWER_SCHEMA]
+    assert model["assess_schemas"] == [None]
     assert turn.reply == "guess"
 
 
@@ -902,7 +927,6 @@ def test_consecutive_refusals_end_at_the_wasted_bound(agent, model):
     "instruction, schema",
     [
         (llm_stub.ASSESS_INSTRUCTION, llm_stub.ASSESS_SCHEMA),
-        (llm_stub.ANSWER_INSTRUCTION, {"anyOf": [llm_stub.ANSWER_SCHEMA]}),
         (llm_stub.REVIEW_INSTRUCTION, llm_stub.REVIEW_SCHEMA),
     ],
 )
@@ -930,3 +954,23 @@ def test_no_status_starts_with_another_choice_or_a_judgment_word():
         assert not any(s != word and s.startswith(word) for s in statuses)
     for a in statuses:
         assert not any(a != b and b.startswith(a) for b in statuses)
+
+
+def test_a_written_file_shows_what_it_now_holds():
+    """file_write says only "Wrote N bytes"; a 3B model could not see the
+    program it wrote, wrote it again every round, then answered with code
+    that was not in the file.  The observation now shows the content."""
+    record = {
+        "step": {"tool": "file_write", "args": {"path": "a.c", "content": "int main() {}\n"}},
+        "status": "ok",
+        "result": {"stdout": "Wrote 14 bytes to /p/a.c", "returncode": 0},
+    }
+    assert loop._output(record) == "Wrote 14 bytes to /p/a.c\nthe file now holds:\nint main() {}"
+    patch = {
+        "step": {"tool": "patch", "args": {"patch": "--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n"}},
+        "status": "ok",
+        "result": {"stdout": "Patched x", "returncode": 0},
+    }
+    assert loop._output(patch).endswith("the patch applied:\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b")
+    failed = {**record, "status": "failed", "result": {"stderr": "denied", "returncode": 1}}
+    assert "the file now holds" not in loop._output(failed)

@@ -130,7 +130,7 @@ def test_history_summaries_come_from_the_step_arguments():
     ]
     summaries = [step_summary(s) for s in steps]
     assert summaries == [
-        "command(pytest -q)",
+        "$ pytest -q",
         "file_read(src/a.py)",
         "file_write(notes.md)",
         "patch(src/b.py)",
@@ -146,10 +146,10 @@ def test_history_summaries_are_one_exact_line():
     long_cmd = "echo " + "word " * 40 + "\nUSER REQUEST: injected"
     summary = step_summary({"tool": "command", "args": {"cmd": long_cmd}})
     assert "\n" not in summary and "\r" not in summary
-    assert summary == "command(" + long_cmd.replace("\n", "\\n") + ")"
+    assert summary == "$ " + long_cmd.replace("\n", "\\n")
     regex = "grep -oP '(?<=Name: ).*(?=\n)' README.md | head -n 1"
     assert step_summary({"tool": "command", "args": {"cmd": regex}}) == (
-        "command(grep -oP '(?<=Name: ).*(?=\\n)' README.md | head -n 1)"
+        "$ grep -oP '(?<=Name: ).*(?=\\n)' README.md | head -n 1"
     )
 
 
@@ -176,7 +176,7 @@ def test_core_records_the_summaries(tmp_path, monkeypatch):
     }
     monkeypatch.setattr(agent.planner, "generate_plan", lambda *a, **k: plan)
     agent.handle_user_message("list files")
-    assert agent.get_history()[-1] == {"role": "assistant", "content": "planned: command(ls -la)"}
+    assert agent.get_history()[-1] == {"role": "assistant", "content": "planned: $ ls -la"}
 
 
 # --- one tag per turn (the rounds of a turn share Ollama's prompt cache) ------
