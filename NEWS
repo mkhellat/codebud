@@ -44,8 +44,10 @@ a safety policy you can read and change.
   to guess file names such as README.md.
 
   A plan step that gives one argument more than once (e.g. "path"
-  three times) is refused with the reason; JSON kept only the last
-  value, so two of three reads were dropped without a word.
+  three times) becomes one step per value, each judged on its own; a
+  step repeating several arguments is refused with the reason.  JSON
+  kept only the last value, so two of three reads were dropped without
+  a word.
 
   The planner no longer offers the model "plan_error": a reply says what
   cannot be done.  The model's word for a plan ("plan") was completed

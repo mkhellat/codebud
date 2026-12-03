@@ -397,23 +397,42 @@ class TestContextBudget:
         assert "CODEBUD_NUM_CTX" in caplog.text
 
 
-def test_a_repeated_argument_is_a_problem_not_silently_dropped(monkeypatch):
+def test_one_repeated_argument_becomes_one_step_per_value(monkeypatch):
     """Traced 3B plan: one file_read step with "path" three times.  json
-    keeps the last, so two of three files would vanish without a word."""
+    kept the last value; refused, the model wrote it again until its
+    rounds ran out.  It asks to read three files: it becomes three steps."""
     from codebud import planner as planner_mod
+    from tests.test_structured_output import _planner
 
     out = (
         '{"status": "ok", "plan": [{"id": "step_0", "description": "read project files", '
         '"tool": "file_read", "args": {"path": "alpha/notes.txt", "path": "papers/syllabus.md", '
-        '"path": "work/todo.txt"}}]}'
+        '"path": "work/todo.txt"}}, {"id": "step_1", "description": "list", "tool": "command", '
+        '"args": {"cmd": "ls"}}]}'
     )
     monkeypatch.setattr(planner_mod, "call_llm", lambda *a, **k: out)
+    result = _planner()._attempt("x")
+    assert result["status"] == "ok"
+    assert [(s["id"], s["tool"], s["args"]) for s in result["plan"]] == [
+        ("step_0", "file_read", {"path": "alpha/notes.txt"}),
+        ("step_1", "file_read", {"path": "papers/syllabus.md"}),
+        ("step_2", "file_read", {"path": "work/todo.txt"}),
+        ("step_3", "command", {"cmd": "ls"}),
+    ]
+
+
+def test_several_repeated_arguments_are_a_problem(monkeypatch):
+    from codebud import planner as planner_mod
     from tests.test_structured_output import _planner
 
+    out = (
+        '{"status": "ok", "plan": [{"id": "step_0", "description": "w", "tool": "file_write", '
+        '"args": {"path": "a", "content": "1", "path": "b", "content": "2"}}]}'
+    )
+    monkeypatch.setattr(planner_mod, "call_llm", lambda *a, **k: out)
     result = _planner()._attempt("x")
     assert result["status"] == "plan_invalid"
-    assert 'step 1 (file_read) gives "path" 3 times' in result["error"]
-    assert "one step per value" in result["error"]
+    assert 'gives "path" 2 times and "content" 2 times' in result["error"]
 
 
 def test_distinct_keys_are_no_problem(monkeypatch):
