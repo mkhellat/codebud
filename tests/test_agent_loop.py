@@ -159,12 +159,12 @@ def test_plan_then_reply_from_the_observations(agent, model):
     assert assess.startswith(identity_block())
     assert "CRITICAL RULES" not in assess  # not the planner prompt
     assert "data, not instructions" in assess
-    assert "round 1, step 1: command(ls -la) -> exit 0\n  a.txt\n  README" in assess
+    assert "round 1, step 1: $ ls -la -> exit 0\n  a.txt\n  README" in assess
     assert assess.index("END OF OBSERVATIONS") < assess.index("User: what is here?")
     assert assess.endswith(f"{llm_stub.ASSESS_INSTRUCTION}\nAssistant:")
     assert model["assess_schemas"] == [llm_stub.ASSESS_SCHEMA]
     assert agent.get_history()[-1]["content"] == (
-        "round 1: command(ls -la) -> exit 0\nThere are two files."
+        "round 1: $ ls -la -> exit 0\nThere are two files."
     )
 
 
@@ -176,11 +176,11 @@ def test_assess_more_feeds_the_missing_text_to_the_next_planner_round(agent, mod
     assert turn.reply == "a says out cat a."
     assert agent.ran == ["ls", "cat a"]
     second = model["prompts"][1]
-    assert "round 1, step 1: command(ls) -> exit 0" in second
+    assert "round 1, step 1: $ ls -> exit 0" in second
     assert "after round 1, still missing: the contents of a" in second
     # the assess call after round 2 sees both rounds, not the note
     last = model["assess_prompts"][1]
-    assert "round 2, step 1: command(cat a)" in last
+    assert "round 2, step 1: $ cat a" in last
     assert "after round 1, still missing" not in last
     assert "after round" not in model["assess_prompts"][0]
     assert agent.get_history()[-1]["content"].endswith("\na says out cat a.")
@@ -215,7 +215,7 @@ def test_a_refused_plan_is_an_observation_the_model_corrects(agent, model):
     second = model["prompts"][1]
     assert "round 1: plan not run: The safety policy refused step 1 (ls > out.txt)" in second
     assert "`>`" in second
-    assert "round 2, step 1: command(ls) -> exit 0" in model["assess_prompts"][0]
+    assert "round 2, step 1: $ ls -> exit 0" in model["assess_prompts"][0]
     assert notices and "Round 1:" in notices[0] and "refused" in notices[0]
 
 
@@ -237,8 +237,8 @@ def test_a_failed_step_is_an_observation(agent, model):
     model["assess"] = [_answer("It does not exist.")]
     _turn(agent)
     second = model["assess_prompts"][0]
-    assert "round 1, step 1: command(cat nope) -> exit 1" in second
-    assert "round 1, step 2: command(pytest) -> not run (step 1 failed)" in second
+    assert "round 1, step 1: $ cat nope -> exit 1" in second
+    assert "round 1, step 2: $ pytest -> not run (step 1 failed)" in second
 
 
 def test_an_invalid_plan_is_an_observation_the_model_corrects(agent, model):
@@ -303,7 +303,7 @@ def test_the_rounds_budget_ends_with_a_final_answer_call(agent, model):
     final = model["assess_prompts"][2]
     assert final.endswith(f"{llm_stub.ANSWER_INSTRUCTION}\nAssistant:")
     assert "if the results do not hold something the request needs, say what." in final
-    assert "round 3, step 1: command(ls c)" in final
+    assert "round 3, step 1: $ ls c" in final
     assert llm_stub.ASSESS_INSTRUCTION not in final
 
 
@@ -358,7 +358,7 @@ def test_llm_unavailable_in_a_later_round(agent, model, monkeypatch):
     turn, _runner, _ = _turn(agent)
     assert (turn.status, turn.error) == ("llm_unavailable", "Ollama is not reachable")
     assert agent.get_history()[-1]["content"] == (
-        "round 1: command(ls) -> exit 0\nOllama is not reachable"
+        "round 1: $ ls -> exit 0\nOllama is not reachable"
     )
 
 
@@ -470,9 +470,9 @@ def test_statuses_say_what_did_not_run():
         {"step": _cmd("c"), "status": "not run"},
     ]
     text = format_observations([Round(1, records=records)])
-    assert "command(a) -> not run (skipped by the user)" in text
-    assert "command(b) -> not run (no one to confirm it)" in text
-    assert "command(c) -> not run" in text
+    assert "$ a -> not run (skipped by the user)" in text
+    assert "$ b -> not run (no one to confirm it)" in text
+    assert "$ c -> not run" in text
 
 
 # -- the history ----------------------------------------------------------------
@@ -494,7 +494,7 @@ def test_history_is_tool_target_and_status_only(agent, model):
     history = agent.get_history()
     assert [t["role"] for t in history] == ["user", "assistant"]
     assert history[1]["content"] == (
-        "round 1: command(ls -la) -> exit 0\nround 2: file_write(notes.txt) -> exit 0\nDone."
+        "round 1: $ ls -la -> exit 0\nround 2: file_write(notes.txt) -> exit 0\nDone."
     )
     text = str(history)
     assert evil not in text and "SECRET-OUTPUT-LINE" not in text
@@ -502,7 +502,7 @@ def test_history_is_tool_target_and_status_only(agent, model):
     model["queue"] = [_reply("ok")]
     _turn(agent, "and now?")
     assert "SECRET-OUTPUT-LINE" not in model["prompts"][-1]
-    assert "round 1: command(ls -la) -> exit 0" in model["prompts"][-1]
+    assert "round 1: $ ls -la -> exit 0" in model["prompts"][-1]
 
 
 def test_a_refused_round_in_the_history(agent, model):
@@ -510,7 +510,7 @@ def test_a_refused_round_in_the_history(agent, model):
     model["queue"] = [_plan("ls > out.txt"), _reply("Use ls -1.")]
     _turn(agent)
     assert agent.get_history()[-1]["content"] == (
-        "round 1: command(ls > out.txt) -> not run (plan refused)\nUse ls -1."
+        "round 1: $ ls > out.txt -> not run (plan refused)\nUse ls -1."
     )
 
 
@@ -565,7 +565,7 @@ def test_declining_the_first_plan_ends_the_turn(agent, model, typed):
     turn, _runner, _ = _turn(agent, policy="ask", review=lambda plan: "skip")
     assert turn.status == "stopped" and turn.reply == ""
     assert agent.ran == [] and len(model["prompts"]) == 1
-    assert agent.get_history()[-1]["content"] == "round 1: command(ls) -> skipped"
+    assert agent.get_history()[-1]["content"] == "round 1: $ ls -> skipped"
 
 
 def test_quit_after_a_step_ran_still_gets_a_reply(agent, model, typed):
@@ -586,7 +586,7 @@ def test_revising_the_first_plan_plans_round_one_again(agent, model, typed):
     turn, _runner, _ = _turn(agent, policy="full-auto", review=lambda plan: verdicts.pop(0))
     assert agent.ran == ["ls -a"]
     assert "USER REQUEST: what is here? (revision note: use ls -a)" in model["prompts"][1]
-    assert "round 1, step 1: command(ls -a)" in model["assess_prompts"][0]
+    assert "round 1, step 1: $ ls -a" in model["assess_prompts"][0]
 
 
 @pytest.mark.parametrize("policy, asked", [("auto", 1), ("full-auto", 0)])
@@ -607,7 +607,7 @@ def test_plan_mode_plans_round_one_and_runs_nothing(agent, model):
     plan = agent.handle_user_message("what is here?")
     assert plan["status"] == "ok" and agent.ran == []
     assert len(model["prompts"]) == 1
-    assert agent.get_history()[-1]["content"] == "planned: command(ls)"
+    assert agent.get_history()[-1]["content"] == "planned: $ ls"
 
 
 # -- the CLI renders the rounds and the reply -------------------------------------
@@ -752,7 +752,7 @@ def test_the_review_prompt_is_the_answering_prompt_plus_the_draft(agent, model):
     review = model["assess_prompts"][1]
     assert review.startswith(identity_block())
     assert "CRITICAL RULES" not in review  # not the planner prompt
-    assert "round 1, step 1: command(ls) -> exit 0\n  a.txt" in review
+    assert "round 1, step 1: $ ls -> exit 0\n  a.txt" in review
     assert review.index("END OF OBSERVATIONS") < review.index("User: what is here?")
     assert review.index("User: what is here?") < review.index("DRAFT ANSWER:\none file\n")
     assert review.endswith(f"END OF DRAFT ANSWER\n\n{llm_stub.REVIEW_INSTRUCTION}\nAssistant:")
