@@ -930,3 +930,23 @@ def test_no_status_starts_with_another_choice_or_a_judgment_word():
         assert not any(s != word and s.startswith(word) for s in statuses)
     for a in statuses:
         assert not any(a != b and b.startswith(a) for b in statuses)
+
+
+def test_a_written_file_shows_what_it_now_holds():
+    """file_write says only "Wrote N bytes"; a 3B model could not see the
+    program it wrote, wrote it again every round, then answered with code
+    that was not in the file.  The observation now shows the content."""
+    record = {
+        "step": {"tool": "file_write", "args": {"path": "a.c", "content": "int main() {}\n"}},
+        "status": "ok",
+        "result": {"stdout": "Wrote 14 bytes to /p/a.c", "returncode": 0},
+    }
+    assert loop._output(record) == "Wrote 14 bytes to /p/a.c\nthe file now holds:\nint main() {}"
+    patch = {
+        "step": {"tool": "patch", "args": {"patch": "--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n"}},
+        "status": "ok",
+        "result": {"stdout": "Patched x", "returncode": 0},
+    }
+    assert loop._output(patch).endswith("the patch applied:\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b")
+    failed = {**record, "status": "failed", "result": {"stderr": "denied", "returncode": 1}}
+    assert "the file now holds" not in loop._output(failed)
