@@ -42,6 +42,11 @@ a safety policy you can read and change.
   by OLLAMA_MODELS, else ~/.ollama/models, and its label names that
   directory.  It is skipped when Ollama is on another machine.
 
+  After a round that wrote or patched a file, the next round is asked
+  for a check that the change works (build, run or test it) before the
+  turn can end; a small model otherwise answered with code it never
+  compiled.
+
   Answers are written as plain text: after a round of steps the model
   decides in JSON whether the results answer the request, and a second
   call writes the answer without a schema.  A small model read results
