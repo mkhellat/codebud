@@ -139,7 +139,8 @@ tests/
 │                                python -m codebud
 ├── test_plan_args.py            required tool arguments, plan_invalid
 │                                with the reason
-├── test_planner.py              prompt content, plan errors, context budget
+├── test_planner.py              prompt content, plan errors, context budget,
+│                                a repeated argument split into steps
 ├── test_privacy.py              privacy dial: locked/private/trusted,
 │                                trust never lifts safety
 ├── test_profiles.py             built-in and user profiles, precedence,
@@ -148,6 +149,8 @@ tests/
 │                                umask; doctor warning
 ├── test_process_hardening.py   no core dumps / not dumpable once a
 │                                secret is held (checked in a subprocess)
+├── test_projectmap.py          PROJECT FILES block: names, secrets left
+│                                out, folding, escaped names
 ├── test_project_policy.py      project .codebud/ policy: narrow always,
 │                                widen once trusted (hash-bound), asking
 ├── test_prompt_injection.py    project context fenced by a random tag,

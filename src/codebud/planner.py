@@ -114,6 +114,57 @@ def round_schema(tool_names: list[str] | None = None) -> dict[str, Any]:
     return {"anyOf": options}
 
 
+class _Obj(dict):
+    """A JSON object that remembers keys it was given more than once
+    (``repeated``: key -> count) and every pair as written (``pairs``).
+    json keeps only the last value of a repeated key, without a word; a
+    step whose args say "path" three times would read one file and drop
+    two."""
+
+    repeated: dict[str, int]
+    pairs: list[tuple[str, Any]]
+
+
+def _object(pairs: list[tuple[str, Any]]) -> _Obj:
+    obj = _Obj(pairs)
+    counts: dict[str, int] = {}
+    for key, _ in pairs:
+        counts[key] = counts.get(key, 0) + 1
+    obj.repeated = {k: n for k, n in counts.items() if n > 1}
+    obj.pairs = list(pairs)
+    return obj
+
+
+def split_repeated(plan: list[Any]) -> list[Any]:
+    """``plan`` with every step whose args give ONE key more than once
+    replaced by one step per value, in order, the other args shared:
+    {"tool": "file_read", "args": {"path": "a", "path": "b"}} reads a,
+    then b.  That is what such a step asks for (a traced 3B plan read the
+    project's three files this way, and refused, wrote it again until
+    its rounds ran out); each step is then judged on its own, like the
+    parts of `a && b`.  A step repeating several keys is left as it is
+    (_arg_problems says why).  Step ids are renumbered when a step was
+    split."""
+    out: list[Any] = []
+    split_any = False
+    for step in plan:
+        args = step.get("args") if isinstance(step, dict) else None
+        repeated = getattr(args, "repeated", {})
+        if len(repeated) != 1:
+            out.append(step)
+            continue
+        (key,) = repeated
+        others = {k: v for k, v in args.items() if k != key}
+        for value in (v for k, v in args.pairs if k == key):
+            out.append({**step, "args": {**others, key: value}})
+        split_any = True
+    if split_any:
+        for number, step in enumerate(out):
+            if isinstance(step, dict) and "id" in step:
+                step["id"] = f"step_{number}"
+    return out
+
+
 class LLMPlanner:
     """
     LLM-driven planner that produces a linear plan in JSON format.
@@ -139,6 +190,7 @@ class LLMPlanner:
         context_hits: list | None = None,
         observations: str = "",
         context_tag: str | None = None,
+        project_files: str = "",
     ) -> dict[str, Any]:
         """Ask the model for a plan or a reply: one round of the turn loop.
 
@@ -149,6 +201,8 @@ class LLMPlanner:
         (codebud.rag.context.retrieve), shown as reference material within
         a quarter of the context window. ``observations`` are this turn's
         step results so far (codebud.loop.format_observations).
+        ``project_files`` is the PROJECT FILES block (codebud.projectmap):
+        the project's file names, so the model can name real files.
         ``context_tag`` fences the context; the same tag in every round of
         a turn keeps the block's text, and so Ollama's prompt cache, stable.
         ``on_chunk`` is forwarded to the LLM backend to drive a live
@@ -166,6 +220,7 @@ class LLMPlanner:
             history=history,
             context_hits=context_hits,
             observations=observations,
+            project_files=project_files,
             context_tag=context_tag,
         )
         schema = round_schema(self.tool_registry.names())
@@ -191,7 +246,7 @@ class LLMPlanner:
         llm_output = self._strip_code_fence(llm_output)
 
         try:
-            plan_json = json.loads(llm_output)
+            plan_json = json.loads(llm_output, object_pairs_hook=_object)
         except Exception:
             why = last_end()
             return {
@@ -219,9 +274,10 @@ class LLMPlanner:
         if not self._validate_plan_structure(plan_json):
             return {"status": "plan_error", "error": "LLM returned malformed plan"}
 
-        # `a && b` and `a ; b` become one step per command, before anything
-        # is judged, shown or approved (cmdline.split_sequences).
-        plan_json["plan"] = cmdline.split_sequences(plan_json["plan"])
+        # A step giving one argument several times becomes one step per
+        # value, and `a && b` / `a ; b` one step per command, before
+        # anything is judged, shown or approved.
+        plan_json["plan"] = cmdline.split_sequences(split_repeated(plan_json["plan"]))
 
         problems = self._arg_problems(plan_json)
         if problems:
@@ -309,9 +365,11 @@ User: "what does the -r flag of grep do?"
         context_hits: list | None = None,
         observations: str = "",
         context_tag: str | None = None,
+        project_files: str = "",
     ) -> str:
-        """Build the full planning prompt: tools, rules, examples, history,
-        project context, this turn's observations and the request."""
+        """Build the full planning prompt: tools, rules, examples, the
+        project's files, history, project context, this turn's observations
+        and the request."""
 
         # Keep the prompt inside the context window: if it would overflow,
         # drop retrieved chunks (worst first), then the oldest history turns
@@ -332,7 +390,7 @@ User: "what does the -r flag of grep do?"
                 from codebud.rag.context import format_context
 
                 block = format_context(hits, context_budget, tag=context_tag)
-            return self._render_prompt(user_message, window, block, observations)
+            return self._render_prompt(user_message, window, block, observations, project_files)
 
         prompt = render()
         while hits and estimate_tokens(prompt) > budget:
@@ -382,8 +440,13 @@ User: "what does the -r flag of grep do?"
         history: list[dict[str, str]],
         context_block: str = "",
         observations: str = "",
+        project_files: str = "",
     ) -> str:
         """Render the planning prompt for ``user_message`` with ``history``.
+
+        ``project_files`` goes after the examples and the mode, before the
+        history: it changes only when files do, so the cached prefix
+        reaches through it.
 
         ``context_block`` (retrieved project context) and the observations
         go after the history, right before the request: everything above
@@ -426,7 +489,7 @@ When no tool is needed, when the request cannot be done with these tools, or whe
 
 After a plan's steps run, their results (or why a step or plan was refused) appear under OBSERVATIONS and you respond again in the same format: a reply, or a plan for further steps.
 
-{self._FEW_SHOT_EXAMPLES}{mode_block}{history_block}{context_block}{observations_block}Now respond to this request. Output JSON only.
+{self._FEW_SHOT_EXAMPLES}{mode_block}{project_files}{history_block}{context_block}{observations_block}Now respond to this request. Output JSON only.
 
 USER REQUEST: {user_message}
 """
@@ -504,7 +567,8 @@ USER REQUEST: {user_message}
         return True
 
     def _arg_problems(self, plan_json: dict[str, Any]) -> list[str]:
-        """Describe steps that miss an argument their tool requires.
+        """Describe steps that miss an argument their tool requires, or
+        give one argument more than once (json would keep the last).
 
         Extra arguments alone are tolerated (models add harmless keys);
         they are named only to explain a missing one.
@@ -518,6 +582,13 @@ USER REQUEST: {user_message}
                 given = ", ".join(args) or "no arguments"
                 needs = ", ".join(f'"{a}"' for a in missing)
                 problems.append(f"step {number} ({step['tool']}) needs {needs}; it gave {given}")
+            repeated = getattr(args, "repeated", {})
+            if repeated:  # several keys repeated (one is split: split_repeated)
+                given = " and ".join(f'"{k}" {n} times' for k, n in repeated.items())
+                problems.append(
+                    f"step {number} ({step['tool']}) gives {given}, and only the last of each "
+                    "would be used; give each argument once: one step per value"
+                )
         return problems
 
     def _safety_refusal(self, plan_json: dict[str, Any]) -> dict[str, Any] | None:
