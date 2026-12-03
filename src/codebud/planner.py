@@ -116,11 +116,13 @@ def round_schema(tool_names: list[str] | None = None) -> dict[str, Any]:
 
 class _Obj(dict):
     """A JSON object that remembers keys it was given more than once
-    (``repeated``: key -> count).  json keeps only the last value of a
-    repeated key, without a word; a step whose args say "path" three times
-    would read one file and drop two."""
+    (``repeated``: key -> count) and every pair as written (``pairs``).
+    json keeps only the last value of a repeated key, without a word; a
+    step whose args say "path" three times would read one file and drop
+    two."""
 
     repeated: dict[str, int]
+    pairs: list[tuple[str, Any]]
 
 
 def _object(pairs: list[tuple[str, Any]]) -> _Obj:
@@ -129,7 +131,38 @@ def _object(pairs: list[tuple[str, Any]]) -> _Obj:
     for key, _ in pairs:
         counts[key] = counts.get(key, 0) + 1
     obj.repeated = {k: n for k, n in counts.items() if n > 1}
+    obj.pairs = list(pairs)
     return obj
+
+
+def split_repeated(plan: list[Any]) -> list[Any]:
+    """``plan`` with every step whose args give ONE key more than once
+    replaced by one step per value, in order, the other args shared:
+    {"tool": "file_read", "args": {"path": "a", "path": "b"}} reads a,
+    then b.  That is what such a step asks for (a traced 3B plan read the
+    project's three files this way, and refused, wrote it again until
+    its rounds ran out); each step is then judged on its own, like the
+    parts of `a && b`.  A step repeating several keys is left as it is
+    (_arg_problems says why).  Step ids are renumbered when a step was
+    split."""
+    out: list[Any] = []
+    split_any = False
+    for step in plan:
+        args = step.get("args") if isinstance(step, dict) else None
+        repeated = getattr(args, "repeated", {})
+        if len(repeated) != 1:
+            out.append(step)
+            continue
+        (key,) = repeated
+        others = {k: v for k, v in args.items() if k != key}
+        for value in (v for k, v in args.pairs if k == key):
+            out.append({**step, "args": {**others, key: value}})
+        split_any = True
+    if split_any:
+        for number, step in enumerate(out):
+            if isinstance(step, dict) and "id" in step:
+                step["id"] = f"step_{number}"
+    return out
 
 
 class LLMPlanner:
@@ -241,9 +274,10 @@ class LLMPlanner:
         if not self._validate_plan_structure(plan_json):
             return {"status": "plan_error", "error": "LLM returned malformed plan"}
 
-        # `a && b` and `a ; b` become one step per command, before anything
-        # is judged, shown or approved (cmdline.split_sequences).
-        plan_json["plan"] = cmdline.split_sequences(plan_json["plan"])
+        # A step giving one argument several times becomes one step per
+        # value, and `a && b` / `a ; b` one step per command, before
+        # anything is judged, shown or approved.
+        plan_json["plan"] = cmdline.split_sequences(split_repeated(plan_json["plan"]))
 
         problems = self._arg_problems(plan_json)
         if problems:
@@ -548,10 +582,12 @@ USER REQUEST: {user_message}
                 given = ", ".join(args) or "no arguments"
                 needs = ", ".join(f'"{a}"' for a in missing)
                 problems.append(f"step {number} ({step['tool']}) needs {needs}; it gave {given}")
-            for key, count in getattr(args, "repeated", {}).items():
+            repeated = getattr(args, "repeated", {})
+            if repeated:  # several keys repeated (one is split: split_repeated)
+                given = " and ".join(f'"{k}" {n} times' for k, n in repeated.items())
                 problems.append(
-                    f'step {number} ({step['tool']}) gives "{key}" {count} times, and only the '
-                    "last would be used; a step takes each argument once: one step per value"
+                    f"step {number} ({step['tool']}) gives {given}, and only the last of each "
+                    "would be used; give each argument once: one step per value"
                 )
         return problems
 

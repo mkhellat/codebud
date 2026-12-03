@@ -140,7 +140,7 @@ tests/
 ├── test_plan_args.py            required tool arguments, plan_invalid
 │                                with the reason
 ├── test_planner.py              prompt content, plan errors, context budget,
-│                                repeated argument keys
+│                                a repeated argument split into steps
 ├── test_privacy.py              privacy dial: locked/private/trusted,
 │                                trust never lifts safety
 ├── test_profiles.py             built-in and user profiles, precedence,
