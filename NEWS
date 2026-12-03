@@ -38,6 +38,10 @@ a safety policy you can read and change.
   the time limit -- not "cut off after N characters", which read as a
   length limit.
 
+  A plan step that gives one argument more than once (e.g. "path"
+  three times) is refused with the reason; JSON kept only the last
+  value, so two of three reads were dropped without a word.
+
   The planner no longer offers the model "plan_error": a reply says what
   cannot be done.  The model's word for a plan ("plan") was completed
   into "plan_error", turning a plan it was about to write into a

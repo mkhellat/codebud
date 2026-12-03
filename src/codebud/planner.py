@@ -114,6 +114,24 @@ def round_schema(tool_names: list[str] | None = None) -> dict[str, Any]:
     return {"anyOf": options}
 
 
+class _Obj(dict):
+    """A JSON object that remembers keys it was given more than once
+    (``repeated``: key -> count).  json keeps only the last value of a
+    repeated key, without a word; a step whose args say "path" three times
+    would read one file and drop two."""
+
+    repeated: dict[str, int]
+
+
+def _object(pairs: list[tuple[str, Any]]) -> _Obj:
+    obj = _Obj(pairs)
+    counts: dict[str, int] = {}
+    for key, _ in pairs:
+        counts[key] = counts.get(key, 0) + 1
+    obj.repeated = {k: n for k, n in counts.items() if n > 1}
+    return obj
+
+
 class LLMPlanner:
     """
     LLM-driven planner that produces a linear plan in JSON format.
@@ -191,7 +209,7 @@ class LLMPlanner:
         llm_output = self._strip_code_fence(llm_output)
 
         try:
-            plan_json = json.loads(llm_output)
+            plan_json = json.loads(llm_output, object_pairs_hook=_object)
         except Exception:
             why = last_end()
             return {
@@ -504,7 +522,8 @@ USER REQUEST: {user_message}
         return True
 
     def _arg_problems(self, plan_json: dict[str, Any]) -> list[str]:
-        """Describe steps that miss an argument their tool requires.
+        """Describe steps that miss an argument their tool requires, or
+        give one argument more than once (json would keep the last).
 
         Extra arguments alone are tolerated (models add harmless keys);
         they are named only to explain a missing one.
@@ -518,6 +537,11 @@ USER REQUEST: {user_message}
                 given = ", ".join(args) or "no arguments"
                 needs = ", ".join(f'"{a}"' for a in missing)
                 problems.append(f"step {number} ({step['tool']}) needs {needs}; it gave {given}")
+            for key, count in getattr(args, "repeated", {}).items():
+                problems.append(
+                    f'step {number} ({step['tool']}) gives "{key}" {count} times, and only the '
+                    "last would be used; a step takes each argument once: one step per value"
+                )
         return problems
 
     def _safety_refusal(self, plan_json: dict[str, Any]) -> dict[str, Any] | None:
