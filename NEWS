@@ -38,6 +38,11 @@ a safety policy you can read and change.
   the time limit -- not "cut off after N characters", which read as a
   length limit.
 
+  The planner sees the project's files by name (a PROJECT FILES block,
+  secrets and ignored files left out, folded to directory counts in a
+  large project), with or without an index: a small model no longer has
+  to guess file names such as README.md.
+
   A plan step that gives one argument more than once (e.g. "path"
   three times) is refused with the reason; JSON kept only the last
   value, so two of three reads were dropped without a word.

@@ -149,6 +149,8 @@ tests/
 │                                umask; doctor warning
 ├── test_process_hardening.py   no core dumps / not dumpable once a
 │                                secret is held (checked in a subprocess)
+├── test_projectmap.py          PROJECT FILES block: names, secrets left
+│                                out, folding, escaped names
 ├── test_project_policy.py      project .codebud/ policy: narrow always,
 │                                widen once trusted (hash-bound), asking
 ├── test_prompt_injection.py    project context fenced by a random tag,
