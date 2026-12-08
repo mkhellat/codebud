@@ -36,6 +36,7 @@ from .llm_stub import (
     call_llm_answer,
     call_llm_assess,
     call_llm_content,
+    call_llm_missing,
     call_llm_plain,
     call_llm_review,
     list_models,
@@ -306,8 +307,8 @@ class AgentCore:
         """After a round's steps ran: an answer-shaped model call (not the
         planner prompt) that decides, as JSON, whether the observations
         answer the request; if they do, a second call writes the answer as
-        plain text ({"status": "answer", "answer"}); if not, the decision
-        says what is still missing ({"status": "more", "missing"}).
+        plain text ({"status": "answer", "answer"}); if not, a second, plain
+        call says what is still missing ({"status": "more", "missing"}).
         ``final``: no decision, only the plain answer.  Unusable output is
         {"status": "assess_error"}."""
         history = self._history[:-1]
@@ -324,9 +325,12 @@ class AgentCore:
                 if not isinstance(out, dict) or out.get("status") not in ("answer", "more"):
                     return {"status": "assess_error", "error": "LLM returned an unusable assessment"}
                 if out["status"] == "more":
-                    if str(out.get("missing") or "").strip():
-                        return {"status": "more", "missing": str(out["missing"])}
-                    return {"status": "assess_error", "error": "LLM returned an unusable assessment"}
+                    note = call_llm_missing(
+                        request, observations, history=history, on_chunk=on_chunk, mode=mode
+                    )
+                    if note:
+                        return {"status": "more", "missing": note}
+                    return {"status": "assess_error", "error": "the model's note was empty"}
             text = call_llm_answer(
                 request, observations, history=history, on_chunk=on_chunk, mode=mode
             )

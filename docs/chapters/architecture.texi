@@ -209,8 +209,8 @@ observations framed as data, the request, and the instruction to either
 answer from these results or say what is still missing --- not the planner
 prompt, which asks for a plan first and makes a small model plan again
 instead of answering.  Ollama is sent a schema (@code{ASSESS_SCHEMA}) that
-allows only @code{@{"status": "answer"@}} or @code{@{"status": "more",
-"missing": ...@}}: a decision, no answer text.  On @code{answer} a second
+allows only @code{@{"status": "answer"@}} or @code{@{"status": "more"@}}:
+a decision, no text.  On @code{answer} a second
 call (@code{llm_stub.call_llm_answer()}) asks the same prompt for the
 answer as plain text, with no schema, and that text ends the turn: the
 same 3B model, on the same results, answered ``The current directory is
@@ -219,7 +219,13 @@ subdirectories: alpha, papers, and work.'' as plain text, and plain text was
 as good or better on every answering call traced (2026-12-03).  The
 second call reuses the cached prompt, so it costs little more than the
 answer text did inside the first.  The
-@code{missing} note is added to the observations of the next planner round
+@code{missing} note is plain text too: on @code{more} a second call
+(@code{llm_stub.call_llm_missing()}, no schema) asks the same prompt what
+is still missing and what step would get it.  On the same prompt the 3B
+model's JSON note said ``missing the necessary library for log'' and the
+planner patched in a header that was already there; the plain note said
+``link the math library'' and the planner planned @code{-lm} (2026-12-08).
+The note is added to the observations of the next planner round
 only, as @samp{after round @var{k}, still missing: @dots{}}.  The
 assessment, the final answer and the review never see it, and neither does
 the round after next: the note is the model's own text, and it echoes it.

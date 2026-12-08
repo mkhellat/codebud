@@ -354,11 +354,8 @@ ASSESS_SCHEMA: dict = {
         },
         {
             "type": "object",
-            "properties": {
-                "status": {"const": "more"},
-                "missing": {"type": "string", "minLength": 1},
-            },
-            "required": ["status", "missing"],
+            "properties": {"status": {"const": "more"}},
+            "required": ["status"],
         },
     ]
 }
@@ -380,7 +377,16 @@ ASSESS_INSTRUCTION = (
     "Decide whether these results answer the request. "
     "Reply with JSON only, in one of two forms:\n"
     '{"status": "answer"} if the results hold what the request needs;\n'
-    '{"status": "more", "missing": "<what is still missing>"} if they do not.'
+    '{"status": "more"} if they do not.'
+)
+# The note on what is missing is plain text too, by its own call: on the
+# same prompt, the JSON note said "missing the necessary library for log"
+# and the planner patched in a header that was already there; the plain
+# note said "link the math library" and the planner planned -lm (3B,
+# measured 2026-12-08).
+MISSING_INSTRUCTION = (
+    "These results do not yet answer the request. "
+    "Say in one or two sentences what is still missing and what step would get it."
 )
 ANSWER_INSTRUCTION = (
     "Answer the request from these results; "
@@ -399,9 +405,25 @@ def call_llm_assess(
     """After a round of steps: ask, with an answer-shaped prompt (identity,
     history, the turn's observations, the request), whether the results
     answer the request.  Returns the model's JSON text (ASSESS_SCHEMA): a
-    decision only; the answer comes from call_llm_answer."""
+    decision only; the answer comes from call_llm_answer, the note on what
+    is missing from call_llm_missing."""
     prompt = answer_prompt(user_message, observations, history, ASSESS_INSTRUCTION, mode=mode)
     return call_llm(prompt, on_chunk=on_chunk, schema=ASSESS_SCHEMA, max_tokens=ANSWER_MAX_TOKENS)
+
+
+def call_llm_missing(
+    user_message: str,
+    observations: str,
+    history: list[dict[str, str]] | None = None,
+    *,
+    on_chunk: Callable[[str], None] | None = None,
+    mode: str = "",
+) -> str:
+    """After an assessment said "more": what is still missing, as plain
+    text (the same answer-shaped prompt with MISSING_INSTRUCTION, no
+    schema)."""
+    prompt = answer_prompt(user_message, observations, history, MISSING_INSTRUCTION, mode=mode)
+    return call_llm(prompt, on_chunk=on_chunk, max_tokens=ANSWER_MAX_TOKENS).strip()
 
 
 def call_llm_answer(

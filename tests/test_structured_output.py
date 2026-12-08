@@ -134,12 +134,12 @@ def test_schema_and_validator_agree(obj):
 
 def test_assessment_sends_the_answer_or_more_schema(http):
     sent, answers = http
-    answers.append('{"status":"more","missing":"the tests"}')
+    answers.append('{"status":"more"}')
     llm_stub.call_llm_assess("q", "[step_0] x")
     assert sent[0]["format"] == llm_stub.ASSESS_SCHEMA
     assert _check({"status": "answer"}, llm_stub.ASSESS_SCHEMA)
-    assert _check({"status": "more", "missing": "m"}, llm_stub.ASSESS_SCHEMA)
-    assert not _check({"status": "more", "missing": ""}, llm_stub.ASSESS_SCHEMA)
+    assert _check({"status": "more"}, llm_stub.ASSESS_SCHEMA)
+    assert not _check({"status": "done"}, llm_stub.ASSESS_SCHEMA)
     assert not _check(_good_plan(), llm_stub.ASSESS_SCHEMA)
 
 
