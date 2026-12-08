@@ -190,6 +190,80 @@ class TestDoctorChecks:
         assert "JSON" in label or "JSON" in hint
         assert ".codebud" in label
 
+    def _disk(self, monkeypatch, free_gb):
+        """Stub shutil.disk_usage; return the list of paths it was asked about."""
+        import shutil
+        from collections import namedtuple
+
+        Usage = namedtuple("Usage", "total used free")
+        asked = []
+
+        def fake_usage(path):
+            asked.append(path)
+            return Usage(total=0, used=0, free=int(free_gb * 1024**3))
+
+        monkeypatch.setattr(shutil, "disk_usage", fake_usage)
+        return asked
+
+    def test_disk_space_uses_ollama_models_env(self, tmp_path, monkeypatch):
+        from codebud.cli import doctor
+
+        models = tmp_path / "external" / "models"
+        models.mkdir(parents=True)
+        monkeypatch.setenv("OLLAMA_MODELS", str(models))
+        monkeypatch.delenv("OLLAMA_BASE_URL", raising=False)
+        asked = self._disk(monkeypatch, 3.2)
+        passed, label, _ = doctor.check_disk_space()
+        assert passed
+        assert asked == [models]
+        assert label == f"Free disk space: 3.2 GB in {models}"
+
+    def test_disk_space_expands_tilde_in_ollama_models(self, tmp_path, monkeypatch):
+        from pathlib import Path
+
+        from codebud.cli import doctor
+
+        monkeypatch.setattr(Path, "home", lambda: tmp_path)
+        monkeypatch.setenv("HOME", str(tmp_path))  # expanduser reads $HOME
+        models = tmp_path / "bigdisk"
+        models.mkdir()
+        monkeypatch.setenv("OLLAMA_MODELS", "~/bigdisk")
+        monkeypatch.delenv("OLLAMA_BASE_URL", raising=False)
+        asked = self._disk(monkeypatch, 5.0)
+        passed, label, _ = doctor.check_disk_space()
+        assert passed
+        assert asked == [models]
+        assert label == "Free disk space: 5.0 GB in ~/bigdisk"
+
+    def test_disk_space_defaults_to_home_ollama_models(self, tmp_path, monkeypatch):
+        from pathlib import Path
+
+        from codebud.cli import doctor
+
+        monkeypatch.setattr(Path, "home", lambda: tmp_path)
+        monkeypatch.delenv("OLLAMA_MODELS", raising=False)
+        monkeypatch.delenv("OLLAMA_BASE_URL", raising=False)
+        models = tmp_path / ".ollama" / "models"
+        models.mkdir(parents=True)
+        asked = self._disk(monkeypatch, 1.0)
+        passed, label, hint = doctor.check_disk_space()
+        assert not passed
+        assert asked == [models]
+        assert label == "Low disk space: 1.0 GB free in ~/.ollama/models"
+        assert "2 GB" in hint
+
+    def test_disk_space_skipped_for_remote_ollama(self, monkeypatch):
+        from codebud.cli import doctor
+
+        monkeypatch.setenv("OLLAMA_BASE_URL", "https://gpu.example.org:11434")
+        asked = self._disk(monkeypatch, 0.1)
+        assert doctor.check_disk_space() == (
+            True,
+            "Disk space not checked: Ollama is remote",
+            "",
+        )
+        assert asked == []
+
     def test_run_doctor_all_pass(self, monkeypatch, capsys):
         import requests
 
@@ -204,6 +278,17 @@ class TestDoctorChecks:
             return r
 
         monkeypatch.setattr(requests, "get", fake_get)
+        # run_doctor iterates _CHECKS (bound at import), so swap the entry itself.
+        monkeypatch.setattr(
+            doctor,
+            "_CHECKS",
+            [
+                (lambda: (True, "Free disk space: stubbed", ""))
+                if fn is doctor.check_disk_space
+                else fn
+                for fn in doctor._CHECKS
+            ],
+        )
 
         rc = doctor.run_doctor()
         captured = capsys.readouterr()

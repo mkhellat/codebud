@@ -727,7 +727,9 @@ host, DuckDuckGo for web search --- or @samp{Outbound: none}
       from @file{~/.config/codebud/} or the shipped defaults, and the
       project's @file{.codebud/} ones --- exist and are valid JSON, and
       whether a project policy is trusted
-@item Enough free disk space near @file{~/.ollama/models/}
+@item Enough free disk space where Ollama keeps its models: the directory
+      named by @env{OLLAMA_MODELS}, else @file{~/.ollama/models/}.  Skipped
+      when the Ollama server is on another machine
 @item Enough free RAM for the selected model (Linux only; skipped where
       @file{/proc/meminfo} does not exist)
 @end enumerate
