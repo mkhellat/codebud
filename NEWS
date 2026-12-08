@@ -37,6 +37,13 @@ a safety policy you can read and change.
   library", which had sent the planner to patch a header that was
   already there.
 
+  The review's revised answer is written as plain text too, by its own
+  call, not inside the JSON: the review only says "revised", as the
+  checking only says "answer".  The call that writes it asks for the
+  corrected answer, not for a judgement: on a small model, an answer
+  written in the same call that judges whether the results suffice
+  leaned toward "nothing there" (issue #61).
+
   A file_read pattern that matches no file says so ("no file matches
   the pattern ..."), instead of "File not found" for a file of that
   name; a path with spaces is one pattern, and the message says that.

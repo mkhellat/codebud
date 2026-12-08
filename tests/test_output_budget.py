@@ -42,11 +42,13 @@ def test_each_call_kind_sends_its_budget(sent):
     llm_stub.call_llm_assess("q", "obs")
     llm_stub.call_llm_answer("q", "obs")
     llm_stub.call_llm_review("q", "obs", "draft")
+    llm_stub.call_llm_revision("q", "obs", "draft")
     llm_stub.summarize_conversation([{"role": "user", "content": "x"}])
     budgets = [p["options"]["num_predict"] for p in sent]
     assert budgets == [
         llm_stub.PLAN_MAX_TOKENS,
         llm_stub.PLAN_MAX_TOKENS,
+        llm_stub.ANSWER_MAX_TOKENS,
         llm_stub.ANSWER_MAX_TOKENS,
         llm_stub.ANSWER_MAX_TOKENS,
         llm_stub.ANSWER_MAX_TOKENS,
