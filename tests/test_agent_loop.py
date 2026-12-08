@@ -71,6 +71,9 @@ def model(monkeypatch):
         "answer_prompts": [],
         "content_prompts": [],
         "pending": False,
+        "pending_note": False,
+        "note_prompts": [],
+        "note_schemas": [],
     }
 
     def fake_call(prompt, on_chunk=None, schema=None, max_tokens=None):
@@ -90,9 +93,22 @@ def model(monkeypatch):
             state["answer_prompts"].append(prompt)
             item = state["assess"].pop(0)
             return item["answer"] if isinstance(item, dict) else item
+        if schema is None and state["pending_note"]:
+            state["pending_note"] = False
+            state["note_prompts"].append(prompt)
+            state["note_schemas"].append(schema)
+            return state["assess"].pop(0)["missing"]
         state["assess_prompts"].append(prompt)
         state["assess_schemas"].append(schema)
         item = state["assess"][0]
+        if (
+            schema is llm_stub.ASSESS_SCHEMA
+            and isinstance(item, dict)
+            and item.get("status") == "more"
+        ):
+            # a _more(text) is two calls: the decision, then the plain note
+            state["pending_note"] = True
+            return json.dumps({"status": "more"})
         is_answer = isinstance(item, dict) and item.get("status") == "answer"
         if schema is llm_stub.ASSESS_SCHEMA and is_answer:
             state["pending"] = True
@@ -1061,3 +1077,18 @@ def test_a_written_file_gets_its_content_from_a_plain_call(agent, model):
 )
 def test_content_text_takes_the_code_block(reply, text):
     assert llm_stub.content_text(reply) == text
+
+
+def test_the_missing_note_comes_from_a_plain_call(agent, model):
+    """The decision is JSON without text; the note is a plain call with
+    MISSING_INSTRUCTION and no schema (#63)."""
+    _stub_executor(agent)
+    model["queue"] = [_plan("ls"), _plan("cat a")]
+    model["assess"] = [_more("link the math library"), _answer("ok")]
+    _turn(agent)
+    assert len(model["note_prompts"]) == 1
+    assert model["note_schemas"] == [None]
+    assert llm_stub.MISSING_INSTRUCTION in model["note_prompts"][0]
+    assert llm_stub.ASSESS_INSTRUCTION not in model["note_prompts"][0]
+    assert "still missing: link the math library" in model["prompts"][1]
+    assert model["assess_schemas"][0] is llm_stub.ASSESS_SCHEMA

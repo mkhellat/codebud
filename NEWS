@@ -24,6 +24,13 @@ a safety policy you can read and change.
   often ended right after a failed step.  The review's "corrected" is
   now "revised".
 
+  The note on what is still missing after a round is now written as
+  plain text by its own call, not as prose inside the JSON decision.
+  On a small model the plain note was the better guide to the next
+  step: "link the math library" instead of "missing the necessary
+  library", which had sent the planner to patch a header that was
+  already there.
+
   A file_read pattern that matches no file says so ("no file matches
   the pattern ..."), instead of "File not found" for a file of that
   name; a path with spaces is one pattern, and the message says that.
