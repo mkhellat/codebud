@@ -24,6 +24,12 @@ a safety policy you can read and change.
   often ended right after a failed step.  The review's "corrected" is
   now "revised".
 
+  A step that exited 0 and printed nothing is now shown to the model as
+  "exit 0 (succeeded; it printed nothing)" instead of a bare "exit 0"
+  with nothing under it: a 3B model read a successful rebuild as
+  unfinished.  Steps that print something, and failed steps, show the
+  same status as before; the conversation history keeps the plain status.
+
   The note on what is still missing after a round is now written as
   plain text by its own call, not as prose inside the JSON decision.
   On a small model the plain note was the better guide to the next

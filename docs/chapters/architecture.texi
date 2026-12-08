@@ -180,7 +180,7 @@ the size of a directory'', a 3B model answered with the label
 that wrote or patched a file, what the file now holds or the patch
 applied (the tool says only @samp{Wrote @var{n} bytes}: a 3B model could
 not see the program it wrote, rewrote it every round and answered with
-code that was not in the file).  The target is the step's path, command or query exactly
+code that was not in the file).  A step that exited 0 and printed nothing (no stdout, stderr or file content) is written @samp{exit 0 (succeeded; it printed nothing)}, because a 3B model read a bare @samp{exit 0} with nothing under it as an unfinished rebuild (the history entries keep the plain status).  The target is the step's path, command or query exactly
 as planned, on one line: a newline, tab or carriage return in it is
 written @samp{\n}, @samp{\t}, @samp{\r}, as in the plan's JSON, and
 nothing is cut (a small model copies what it sees: a command shortened to
