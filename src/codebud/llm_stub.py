@@ -499,9 +499,8 @@ REVIEW_SCHEMA: dict = {
             "type": "object",
             "properties": {
                 "status": {"const": "revised"},
-                "answer": {"type": "string", "minLength": 1},
             },
-            "required": ["status", "answer"],
+            "required": ["status"],
         },
         {
             "type": "object",
@@ -518,10 +517,15 @@ REVIEW_INSTRUCTION = (
     "Check the draft answer against the observations. "
     "Reply with JSON only, in one of three forms:\n"
     '{"status": "confirmed"} if the observations support the draft as it is;\n'
-    '{"status": "revised", "answer": "<the revised answer>"} '
-    "if the observations show it is wrong;\n"
+    '{"status": "revised"} if the observations show it is wrong;\n'
     '{"status": "more", "missing": "<what is still missing>"} '
     "if the observations do not hold what the request needs."
+)
+# As with the answer, the revised answer is not written inside the JSON: it
+# comes from its own plain-text call (call_llm_revision).
+REVISION_INSTRUCTION = (
+    "The draft answer is wrong. "
+    "Write the corrected answer to the request from the observations."
 )
 
 
@@ -541,6 +545,24 @@ def call_llm_review(
         user_message, observations, history, REVIEW_INSTRUCTION, draft=draft, mode=mode
     )
     return call_llm(prompt, on_chunk=on_chunk, schema=REVIEW_SCHEMA, max_tokens=ANSWER_MAX_TOKENS)
+
+
+def call_llm_revision(
+    user_message: str,
+    observations: str,
+    draft: str,
+    history: list[dict[str, str]] | None = None,
+    *,
+    on_chunk: Callable[[str], None] | None = None,
+    mode: str = "",
+) -> str:
+    """The corrected answer after a review said "revised", as plain text:
+    the review's prompt (with the draft) and REVISION_INSTRUCTION, no
+    schema."""
+    prompt = answer_prompt(
+        user_message, observations, history, REVISION_INSTRUCTION, draft=draft, mode=mode
+    )
+    return call_llm(prompt, on_chunk=on_chunk, max_tokens=ANSWER_MAX_TOKENS).strip()
 
 
 def answer_prompt(

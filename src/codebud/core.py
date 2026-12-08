@@ -39,6 +39,7 @@ from .llm_stub import (
     call_llm_missing,
     call_llm_plain,
     call_llm_review,
+    call_llm_revision,
     list_models,
     num_ctx,
     prewarm_model,
@@ -350,7 +351,8 @@ class AgentCore:
     ) -> dict[str, Any]:
         """The review pass: one model call that checks ``draft`` against
         the observations. Returns {"status": "confirmed"}, {"status":
-        "revised", "answer"}, {"status": "more", "missing"}, or
+        "revised", "answer"} (the answer from a second, plain-text call),
+        {"status": "more", "missing"}, or
         {"status": "review_error"} for unusable output (the caller keeps
         the draft) or {"status": "llm_unavailable"}."""
         try:
@@ -372,8 +374,20 @@ class AgentCore:
             status = out.get("status")
             if status == "confirmed":
                 return {"status": "confirmed"}
-            if status == "revised" and str(out.get("answer") or "").strip():
-                return {"status": "revised", "answer": str(out["answer"])}
+            if status == "revised":
+                try:
+                    text = call_llm_revision(
+                        request,
+                        observations,
+                        draft,
+                        history=self._history[:-1],
+                        on_chunk=on_chunk,
+                        mode=self.safety.mode,
+                    )
+                except LLMUnavailable as exc:
+                    return {"status": "llm_unavailable", "error": str(exc)}
+                if text:
+                    return {"status": "revised", "answer": text}
             if status == "more" and str(out.get("missing") or "").strip():
                 return {"status": "more", "missing": str(out["missing"])}
         return {"status": "review_error", "error": "LLM returned an unusable review"}

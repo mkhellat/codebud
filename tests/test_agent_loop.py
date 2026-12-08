@@ -113,6 +113,14 @@ def model(monkeypatch):
         if schema is llm_stub.ASSESS_SCHEMA and is_answer:
             state["pending"] = True
             return json.dumps({"status": "answer"})
+        # A revised review is two calls too: the decision, then the text.
+        if (
+            schema is llm_stub.REVIEW_SCHEMA
+            and isinstance(item, dict)
+            and item.get("status") == "revised"
+        ):
+            state["pending"] = True
+            return json.dumps({"status": "revised"})
         state["assess"].pop(0)
         if schema is None and is_answer:
             return item["answer"]
@@ -851,6 +859,28 @@ def test_a_revised_review_replaces_the_draft(agent, model):
     assert agent.get_history()[-1]["content"].endswith("\nright")
 
 
+def test_the_revised_answer_is_written_as_plain_text(agent, model):
+    """The review decides in JSON (no answer text); the revision is its own
+    call with no schema, on the review prompt with the draft."""
+    _stub_executor(agent, {"ls": "a.txt"})
+    model["queue"] = [_plan("ls")]
+    model["assess"] = [_answer("wrong"), _revised("right")]
+    _turn(agent, "what is here?", budget=_reviewing())
+    assert model["assess_schemas"] == [llm_stub.ASSESS_SCHEMA, llm_stub.REVIEW_SCHEMA]
+    revision = model["answer_prompts"][-1]
+    assert "DRAFT ANSWER:\nwrong\n" in revision
+    assert "round 1, step 1: $ ls -> exit 0\n  a.txt" in revision
+    assert revision.endswith(f"{llm_stub.REVISION_INSTRUCTION}\nAssistant:")
+
+
+def test_an_empty_revision_keeps_the_draft(agent, model):
+    _stub_executor(agent)
+    model["queue"] = [_plan("ls")]
+    model["assess"] = [_answer("the draft"), _revised("  ")]
+    turn, _runner, _ = _turn(agent, budget=_reviewing())
+    assert turn.reply == "the draft"
+
+
 def test_a_review_that_asks_for_more_runs_another_round(agent, model):
     _stub_executor(agent)
     model["queue"] = [_plan("ls"), _plan("cat a")]
@@ -883,7 +913,7 @@ def test_the_final_answer_is_reviewed_and_more_cannot_start_a_round(agent, model
 
 
 @pytest.mark.parametrize(
-    "raw", ["not json", '{"status": "revised"}', '{"status": "maybe"}', "[]"]
+    "raw", ["not json", '{"status": "maybe"}', "[]"]
 )
 def test_an_unusable_review_keeps_the_draft(agent, model, raw):
     _stub_executor(agent)

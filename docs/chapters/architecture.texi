@@ -262,7 +262,8 @@ once an assessment or the final call has given a draft answer, one call
 with the answering prompt plus the draft and the instruction to check it
 against the observations.  Its schema (@code{REVIEW_SCHEMA}) allows
 @code{@{"status": "confirmed"@}} (the draft stands),
-@code{@{"status": "revised", "answer": ...@}} (that replaces it) or
+@code{@{"status": "revised"@}} (a second call, in plain text with no
+schema, writes the corrected answer, and that replaces the draft) or
 @code{@{"status": "more", "missing": ...@}}: with a round left the
 missing text joins the observations and the loop goes on (so a turn has
 at most one review per round); with none left, or after the final call,
