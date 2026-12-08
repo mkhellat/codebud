@@ -69,6 +69,7 @@ def model(monkeypatch):
         "assess_prompts": [],
         "assess_schemas": [],
         "answer_prompts": [],
+        "content_prompts": [],
         "pending": False,
     }
 
@@ -78,6 +79,9 @@ def model(monkeypatch):
         return answer if isinstance(answer, str) else json.dumps(answer)
 
     def fake_assess(prompt, on_chunk=None, schema=None, max_tokens=None):
+        if "Write the complete content of the file" in prompt:  # a file_write's content
+            state["content_prompts"].append(prompt)
+            return "```\nwritten content\n```"
         # An _answer(text) is two calls now: the decision (JSON, no text)
         # and the plain answer that follows it; the final call is the plain
         # answer alone (schema None).
@@ -1015,3 +1019,45 @@ def test_a_write_in_the_last_round_goes_to_the_final_answer(agent, model):
     model["assess"] = [_answer("Wrote a.c.")]
     turn, _runner, _ = _turn(agent, budget=LoopBudget(rounds=1))
     assert turn.reply == "Wrote a.c." and model["assess_schemas"] == [None]
+
+
+def test_a_written_file_gets_its_content_from_a_plain_call(agent, model):
+    """Code inside the plan's JSON came out worse (log(exp(x)); a copied
+    "\\n" became a line break and the C file stopped compiling): the plan
+    names the file, a plain-text call writes it; content the model put in
+    the JSON is replaced."""
+    written = {}
+
+    def execute_plan(plan):
+        step = plan["plan"][0]
+        written[step["args"]["path"]] = step["args"].get("content")
+        return {"status": "ok", "results": {step["id"]: {"stdout": "ok", "returncode": 0}}}
+
+    agent.executor.execute_plan = execute_plan
+    step = {
+        "id": "step_0",
+        "description": "write the greeting script",
+        "tool": "file_write",
+        "args": {"path": "hi.py", "content": "JSON CONTENT"},
+    }
+    model["queue"] = [{"status": "ok", "plan": [step]}, _reply("Done.")]
+    turn, _runner, _ = _turn(agent, "write hi.py")
+    assert written == {"hi.py": "written content\n"}
+    assert len(model["content_prompts"]) == 1
+    content_prompt = model["content_prompts"][0]
+    assert "Write the complete content of the file hi.py (write the greeting script)" in content_prompt
+    assert "User: write hi.py" in content_prompt
+
+
+@pytest.mark.parametrize(
+    "reply, text",
+    [
+        ("```c\nint main() {}\n```", "int main() {}\n"),
+        ("Here it is:\n```\na\n```\nDone.", "a\n"),
+        ("```markdown\n# T\n```py\nx\n```\n```", "# T\n```py\nx\n```\n"),
+        ("build/", "build/\n"),
+        ("", ""),
+    ],
+)
+def test_content_text_takes_the_code_block(reply, text):
+    assert llm_stub.content_text(reply) == text

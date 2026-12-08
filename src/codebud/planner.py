@@ -313,7 +313,7 @@ User: "run the tests and tell me which ones fail"
 
 Example 3:
 User: "add a .gitignore that ignores the build directory"
-{"status": "ok", "plan": [{"id": "step_0", "description": "write .gitignore", "tool": "file_write", "args": {"path": ".gitignore", "content": "build/\\n"}}]}
+{"status": "ok", "plan": [{"id": "step_0", "description": "write .gitignore that ignores build/", "tool": "file_write", "args": {"path": ".gitignore"}}]}
 
 Example 4:
 User: "add a docstring at the top of src/app/main.py"

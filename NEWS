@@ -42,6 +42,11 @@ a safety policy you can read and change.
   by OLLAMA_MODELS, else ~/.ollama/models, and its label names that
   directory.  It is skipped when Ollama is on another machine.
 
+  A file a plan writes gets its content from a plain-text call; the plan
+  only names the file.  Code inside the plan's JSON came out worse, and
+  code copied into a JSON string lost its escapes (a C "\\n" became a
+  line break).
+
   After a round that wrote or patched a file, the next round is asked
   for a check that the change works (build, run or test it) before the
   turn can end; a small model otherwise answered with code it never
