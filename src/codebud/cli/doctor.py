@@ -23,6 +23,7 @@ from codebud.llm_stub import (
     BACKENDS,
     backend,
     backend_description,
+    is_remote,
     ollama_base,
     ollama_proxies,
     remote_http_refusal,
@@ -351,16 +352,36 @@ def check_config_files() -> CheckResult:
     return True, f"Policy files OK ({where})", ""
 
 
+def _models_dir() -> Path:
+    """Where Ollama keeps its models: OLLAMA_MODELS, else ~/.ollama/models."""
+    configured = os.environ.get("OLLAMA_MODELS", "").strip()
+    if configured:
+        return Path(configured).expanduser()
+    return Path.home() / ".ollama" / "models"
+
+
+def _shown(path: Path) -> str:
+    """``path`` with the home directory written as ~, so no username is shown."""
+    try:
+        return "~/" + path.relative_to(Path.home()).as_posix()
+    except ValueError:
+        return str(path)
+
+
 def check_disk_space() -> CheckResult:
-    models_dir = Path.home() / ".ollama" / "models"
+    """Free space on the disk the Ollama models are on (not checked when remote)."""
+    if is_remote(ollama_base()):
+        return True, "Disk space not checked: Ollama is remote", ""
+    models_dir = _models_dir()
+    shown = _shown(models_dir)
     if not models_dir.exists():
-        return True, "~/.ollama/models/ not found (no models downloaded yet)", ""
+        return True, f"{shown} not found (no models downloaded yet)", ""
     usage = shutil.disk_usage(models_dir)
     free_gb = usage.free / 1024**3
     if free_gb >= 2.0:
-        return True, f"Free disk space: {free_gb:.1f} GB", ""
+        return True, f"Free disk space: {free_gb:.1f} GB in {shown}", ""
     hint = "Free up disk space; at least 2 GB is needed for the smallest model."
-    return False, f"Low disk space: {free_gb:.1f} GB free near ~/.ollama/models/", hint
+    return False, f"Low disk space: {free_gb:.1f} GB free in {shown}", hint
 
 
 def _read_meminfo() -> dict[str, int]:
