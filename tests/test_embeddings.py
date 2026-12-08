@@ -199,6 +199,17 @@ def test_doctor_only_warns_when_embed_model_is_missing(monkeypatch, capsys):
     assert passed is None
     assert hint == "ollama pull all-minilm"
 
+    # run_doctor iterates _CHECKS (bound at import), so swap the entry itself.
+    monkeypatch.setattr(
+        doctor,
+        "_CHECKS",
+        [
+            (lambda: (True, "Free disk space: stubbed", ""))
+            if fn is doctor.check_disk_space
+            else fn
+            for fn in doctor._CHECKS
+        ],
+    )
     assert doctor.run_doctor() == 0
     out = capsys.readouterr().out
     assert "[WARN]" in out
