@@ -204,6 +204,17 @@ class TestDoctorChecks:
             return r
 
         monkeypatch.setattr(requests, "get", fake_get)
+        # run_doctor iterates _CHECKS (bound at import), so swap the entry itself.
+        monkeypatch.setattr(
+            doctor,
+            "_CHECKS",
+            [
+                (lambda: (True, "Free disk space: stubbed", ""))
+                if fn is doctor.check_disk_space
+                else fn
+                for fn in doctor._CHECKS
+            ],
+        )
 
         rc = doctor.run_doctor()
         captured = capsys.readouterr()
