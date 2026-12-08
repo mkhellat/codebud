@@ -38,6 +38,10 @@ a safety policy you can read and change.
   the time limit -- not "cut off after N characters", which read as a
   length limit.
 
+  codebud doctor checks the disk the Ollama models are on: the one named
+  by OLLAMA_MODELS, else ~/.ollama/models, and its label names that
+  directory.  It is skipped when Ollama is on another machine.
+
   Answers are written as plain text: after a round of steps the model
   decides in JSON whether the results answer the request, and a second
   call writes the answer without a schema.  A small model read results
