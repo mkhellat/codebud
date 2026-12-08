@@ -35,6 +35,7 @@ from .llm_stub import (
     backend,
     call_llm_answer,
     call_llm_assess,
+    call_llm_content,
     call_llm_plain,
     call_llm_review,
     list_models,
@@ -249,6 +250,12 @@ class AgentCore:
             context_tag=self.context_tag or None,
             project_files=self.project_files,
         )
+        if plan_output.get("status") == "ok":
+            try:
+                self._write_contents(plan_output["plan"], request, observations, on_chunk)
+            except LLMUnavailable as exc:
+                return {"status": "llm_unavailable", "error": str(exc)}
+            return plan_output
         if plan_output.get("status") != "plan_error" or observations or backend() != "openai":
             return plan_output
         try:
@@ -262,6 +269,31 @@ class AgentCore:
         except LLMUnavailable as exc:
             return {"status": "llm_unavailable", "error": str(exc)}
         return {"status": "reply", "reply": reply or "(no reply)"}
+
+    def _write_contents(
+        self,
+        steps: list[dict[str, Any]],
+        request: str,
+        observations: str,
+        on_chunk: Callable[[str], None] | None = None,
+    ) -> None:
+        """Give every file_write step of a plan its content, written as plain
+        text by its own call (llm_stub.call_llm_content); content the model
+        put in the plan's JSON is replaced.  Done before the plan is shown,
+        approved or checked, so all of that sees the content that runs."""
+        for step in steps:
+            if step.get("tool") != "file_write" or not isinstance(step.get("args"), dict):
+                continue
+            args = step["args"]
+            args["content"] = call_llm_content(
+                request,
+                observations,
+                str(args.get("path", "")),
+                str(step.get("description", "")),
+                history=self._history[:-1],
+                on_chunk=on_chunk,
+                mode=self.safety.mode,
+            )
 
     def assess_round(
         self,

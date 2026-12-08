@@ -69,6 +69,7 @@ def model(monkeypatch):
         "assess_prompts": [],
         "assess_schemas": [],
         "answer_prompts": [],
+        "content_prompts": [],
         "pending": False,
     }
 
@@ -78,6 +79,9 @@ def model(monkeypatch):
         return answer if isinstance(answer, str) else json.dumps(answer)
 
     def fake_assess(prompt, on_chunk=None, schema=None, max_tokens=None):
+        if "Write the complete content of the file" in prompt:  # a file_write's content
+            state["content_prompts"].append(prompt)
+            return "```\nwritten content\n```"
         # An _answer(text) is two calls now: the decision (JSON, no text)
         # and the plain answer that follows it; the final call is the plain
         # answer alone (schema None).
@@ -513,8 +517,9 @@ def test_history_is_tool_target_and_status_only(agent, model):
         "tool": "file_write",
         "args": {"path": "notes.txt", "content": "x"},
     }
-    model["queue"] = [first, {"status": "ok", "plan": [write]}]
-    model["assess"] = [_more("a write"), _answer("Done.")]
+    # after the write, the check round (CHECK_NOTE) replies
+    model["queue"] = [first, {"status": "ok", "plan": [write]}, _reply("Done.")]
+    model["assess"] = [_more("a write")]
     _turn(agent, "tidy up")
     history = agent.get_history()
     assert [t["role"] for t in history] == ["user", "assistant"]
@@ -974,3 +979,85 @@ def test_a_written_file_shows_what_it_now_holds():
     assert loop._output(patch).endswith("the patch applied:\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b")
     failed = {**record, "status": "failed", "result": {"stderr": "denied", "returncode": 1}}
     assert "the file now holds" not in loop._output(failed)
+
+
+def _write(path="a.c", content="int main() {}\n"):
+    return {
+        "id": "step_0",
+        "description": "write",
+        "tool": "file_write",
+        "args": {"path": path, "content": content},
+    }
+
+
+def test_a_round_that_changes_a_file_is_followed_by_a_check_round(agent, model):
+    """A 3B model wrote a C file and answered without building it; asked
+    for a check it planned gcc and ran the program.  After a round that
+    wrote or patched a file, the next round is asked for that check; the
+    assessment comes after the check."""
+    _stub_executor(agent, {"cat a.py": "print('hi')"})
+    model["queue"] = [{"status": "ok", "plan": [_write("a.py", "print('hi')\n")]}, _plan("cat a.py")]
+    model["assess"] = [_answer("Wrote and ran a.py.")]
+    turn, _runner, _ = _turn(agent, "write a.py")
+    assert turn.reply == "Wrote and ran a.py."
+    assert f"after round 1, still missing: {loop.CHECK_NOTE}" in model["prompts"][1]
+    assert len(model["assess_prompts"]) == 1  # no assessment right after the write
+    assert "$ cat a.py" in model["assess_prompts"][0]
+
+
+def test_a_round_that_changes_nothing_is_assessed_at_once(agent, model):
+    _stub_executor(agent)
+    model["queue"] = [_plan("ls")]
+    model["assess"] = [_answer("a")]
+    turn, _runner, _ = _turn(agent)
+    assert turn.reply == "a" and len(model["prompts"]) == 1
+
+
+def test_a_write_in_the_last_round_goes_to_the_final_answer(agent, model):
+    _stub_executor(agent)
+    model["queue"] = [{"status": "ok", "plan": [_write()]}]
+    model["assess"] = [_answer("Wrote a.c.")]
+    turn, _runner, _ = _turn(agent, budget=LoopBudget(rounds=1))
+    assert turn.reply == "Wrote a.c." and model["assess_schemas"] == [None]
+
+
+def test_a_written_file_gets_its_content_from_a_plain_call(agent, model):
+    """Code inside the plan's JSON came out worse (log(exp(x)); a copied
+    "\\n" became a line break and the C file stopped compiling): the plan
+    names the file, a plain-text call writes it; content the model put in
+    the JSON is replaced."""
+    written = {}
+
+    def execute_plan(plan):
+        step = plan["plan"][0]
+        written[step["args"]["path"]] = step["args"].get("content")
+        return {"status": "ok", "results": {step["id"]: {"stdout": "ok", "returncode": 0}}}
+
+    agent.executor.execute_plan = execute_plan
+    step = {
+        "id": "step_0",
+        "description": "write the greeting script",
+        "tool": "file_write",
+        "args": {"path": "hi.py", "content": "JSON CONTENT"},
+    }
+    model["queue"] = [{"status": "ok", "plan": [step]}, _reply("Done.")]
+    turn, _runner, _ = _turn(agent, "write hi.py")
+    assert written == {"hi.py": "written content\n"}
+    assert len(model["content_prompts"]) == 1
+    content_prompt = model["content_prompts"][0]
+    assert "Write the complete content of the file hi.py (write the greeting script)" in content_prompt
+    assert "User: write hi.py" in content_prompt
+
+
+@pytest.mark.parametrize(
+    "reply, text",
+    [
+        ("```c\nint main() {}\n```", "int main() {}\n"),
+        ("Here it is:\n```\na\n```\nDone.", "a\n"),
+        ("```markdown\n# T\n```py\nx\n```\n```", "# T\n```py\nx\n```\n"),
+        ("build/", "build/\n"),
+        ("", ""),
+    ],
+)
+def test_content_text_takes_the_code_block(reply, text):
+    assert llm_stub.content_text(reply) == text

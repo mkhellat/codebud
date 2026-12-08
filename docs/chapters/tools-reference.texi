@@ -52,7 +52,16 @@ path, symlinks resolved, must be inside the project and not in its
 step runs (@pxref{What Is Not Protected}).
 
 @item content
-The complete text to write (an empty file if omitted).  The file is written in one
+The complete text to write.  A plan does not carry it: the planner names
+the file and says in the step's description what it holds, and codebud
+writes the content with its own plain-text call
+(@code{llm_stub.call_llm_content()}: the turn's results, the request and
+the file's name), before the plan is shown, approved or checked; content
+the model put in the plan is replaced.  Code written inside the plan's
+JSON came out worse: a 3B model wrote @code{log(exp(x))} there and
+@code{log(atof(x))} as plain text, and when it copied code from its
+results into a JSON string the C escape @code{\n} became a line break
+and the file stopped compiling (2026-12-08).  The file is written in one
 shot; any existing content is replaced entirely.
 @end table
 

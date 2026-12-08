@@ -420,6 +420,50 @@ def call_llm_answer(
     return call_llm(prompt, on_chunk=on_chunk, max_tokens=ANSWER_MAX_TOKENS).strip()
 
 
+def call_llm_content(
+    user_message: str,
+    observations: str,
+    path: str,
+    description: str = "",
+    history: list[dict[str, str]] | None = None,
+    *,
+    on_chunk: Callable[[str], None] | None = None,
+    mode: str = "",
+) -> str:
+    """The content of a file a plan writes, as plain text: the answer-shaped
+    prompt (identity, history, the turn's results, the request) and an
+    instruction naming the file.  Code inside the plan's JSON came out worse:
+    a 3B model wrote log(exp(x)) there and log(atof(x)) as plain text, and
+    copying code from its results into a JSON string turned the C escape \\n
+    into a line break, so the file no longer compiled; written as plain text
+    the same fix compiled (traced 2026-12-08).  Returns the file's text
+    (content_text of the reply)."""
+    what = f" ({description.strip()})" if description.strip() else ""
+    instruction = (
+        f"Write the complete content of the file {path}{what} for this request, "
+        "using the results above.  Output only the file's content, in one code block."
+    )
+    prompt = answer_prompt(user_message, observations, history, instruction, mode=mode)
+    return content_text(call_llm(prompt, on_chunk=on_chunk, max_tokens=PLAN_MAX_TOKENS))
+
+
+def content_text(reply: str) -> str:
+    """The file content in a model's reply: the text of its code block
+    (from the first opening fence to the last closing one, so a fence
+    inside the content survives), else the whole reply."""
+    lines = reply.strip("\n").split("\n")
+    start = next((i for i, line in enumerate(lines) if line.lstrip().startswith("```")), None)
+    end = next(
+        (i for i in range(len(lines) - 1, -1, -1) if lines[i].strip() == "```"), None
+    )
+    if start is not None and end is not None and end > start:
+        body = lines[start + 1 : end]
+    else:
+        body = lines
+    text = "\n".join(body)
+    return text + "\n" if text and not text.endswith("\n") else text
+
+
 # The review pass (medium and high effort): one call after the turn has a
 # draft answer, with the same answer-shaped prompt plus the draft.
 REVIEW_SCHEMA: dict = {

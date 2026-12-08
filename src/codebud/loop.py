@@ -540,6 +540,11 @@ def run_turn(
             break
         if _ran_rounds(turn.rounds) >= budget.rounds:
             break  # the final call below is the assessment of the last round
+        if _changed_files(result.records):
+            # A change is checked before the turn can end: the next round
+            # is asked for a check (the model picks it: build, run, tests).
+            pending[:] = [f"after round {number}, still missing: {CHECK_NOTE}"]
+            continue
         verdict = assess(final=False)
         if verdict.get("status") == "answer":
             draft = str(verdict.get("answer", ""))
@@ -558,6 +563,23 @@ def run_turn(
         if verdict.get("status") == "more":
             pending[:] = [f"after round {number}, still missing: {_one_line(verdict['missing'])}"]
     return _final_round(agent, turn, assess, review if budget.review else None)
+
+
+# Asked of the round after one that wrote or patched a file.  A 3B model
+# did not check code it wrote -- not from a rule, an example or the
+# assessment -- and answered with a C file that did not compile; with this
+# note it planned "gcc -o log_calc log_calc.c" and ran the program
+# (measured 2026-12-03).
+CHECK_NOTE = "a check that the change works (build it, run it or run its tests)"
+
+
+def _changed_files(records: list[dict[str, Any]]) -> bool:
+    """Whether a file_write or patch step of these records succeeded."""
+    return any(
+        rec.get("status") == "ok"
+        and (rec.get("step") or {}).get("tool") in ("file_write", "patch")
+        for rec in records
+    )
 
 
 def _reviewed(draft: str, checked: dict[str, Any]) -> str:
