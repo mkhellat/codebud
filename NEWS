@@ -11,6 +11,13 @@ a safety policy you can read and change.
 
 ** Using it
 
+  In full-auto mode the planner prompt no longer prints the allow-lists
+  under "commands violating these will be rejected": full-auto does not
+  enforce them, so the prompt said two opposite things.  Its safety
+  section now says that any program may run and what is stopped
+  (deleting or overwriting existing files, force pushes, sudo,
+  undeclared package installs).  Other modes are unchanged.
+
   codebud run, plan (and plan --execute) and chat; agent modes ask, auto,
   full-auto, plan and edit; sessions saved and resumed (chat --resume);
   codebud doctor, history, sessions, models, config, profiles, version.

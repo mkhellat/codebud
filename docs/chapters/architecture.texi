@@ -383,6 +383,9 @@ which lists each tool name, its description, and its @code{usage_hint}.
 @item
 @strong{Safety rules} --- the output of @code{SafetyEngine.describe_rules()},
 which lists the harmless and powerful commands and the trusted sequences.
+In full-auto mode, which does not enforce those lists, this section says
+instead that any program may run and what the full-auto policy stops
+(@code{modes.safety_block()}).
 
 @item
 @strong{Response format} --- the exact JSON schema expected: a plan or a

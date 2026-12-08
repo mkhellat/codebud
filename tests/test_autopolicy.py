@@ -130,7 +130,8 @@ def test_shell_syntax_stays_refused(engine):
 
 
 def test_prompt_note_tells_the_model_full_auto_is_not_the_lists():
-    assert "Any program may run" in modes.prompt_note("full-auto")
+    assert modes.prompt_note("full-auto").startswith("MODE: full-auto")
+    assert "Any program may run" in modes.FULL_AUTO_RULES
     assert [modes.prompt_note(m) for m in ("ask", "auto", "plan")] == ["", "", ""]
 
 
