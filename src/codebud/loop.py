@@ -360,11 +360,15 @@ def format_observations(rounds: list[Round], budget: LoopBudget | None = None) -
             continue
         for number, rec in enumerate(r.records, 1):
             summary = step_summary(rec.get("step") or {})
-            lines.append(mask(f"round {r.number}, step {number}: {summary} -> {step_status(rec)}"))
+            text, cap = outputs[id(rec)]
+            status = step_status(rec)
+            if rec.get("status") == "ok" and status.startswith("exit 0") and not text:
+                # A silent success looked unfinished to a 3B model (2026-12-08).
+                status = "exit 0 (succeeded; it printed nothing)" + status[len("exit 0") :]
+            lines.append(mask(f"round {r.number}, step {number}: {summary} -> {status}"))
             split = _split_note(rec.get("step") or {}, number)
             if split:  # `a && b` planned as one step, run as several
                 lines.append(mask(split))
-            text, cap = outputs[id(rec)]
             note = (rec.get("result") or {}).get("note")
             if note:  # a fact the tool states about its output (file size)
                 lines.append(f"  ({mask(str(note))})")

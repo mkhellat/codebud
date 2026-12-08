@@ -211,6 +211,21 @@ def test_plan_then_reply_from_the_observations(agent, model):
     )
 
 
+def test_a_silent_success_says_it_succeeded_in_the_assess_prompt(agent, model):
+    _stub_executor(agent, {"ls": ""})
+    model["queue"] = [_plan("ls")]
+    model["assess"] = [_answer("The check passed.")]
+    turn, _runner, _ = _turn(agent)
+    assert turn.reply == "The check passed."
+    assert "round 1, step 1: $ ls -> exit 0 (succeeded; it printed nothing)" in (
+        model["assess_prompts"][0]
+    )
+    # the history entry keeps the plain status
+    assert agent.get_history()[-1]["content"] == (
+        "round 1: $ ls -> exit 0\nThe check passed."
+    )
+
+
 def test_assess_more_feeds_the_missing_text_to_the_next_planner_round(agent, model):
     _stub_executor(agent)
     model["queue"] = [_plan("ls"), _plan("cat a")]
@@ -431,6 +446,29 @@ def test_observations_are_bounded_by_the_budget_largest_first():
     kept = sum(text.count(d * 50) * 50 for d in "123")
     assert kept <= limit
     assert text.count("characters cut") == 3
+
+
+def test_a_silent_success_is_marked_and_a_step_with_output_is_not():
+    text = format_observations([_round(1, "", "small output")])
+    assert "round 1, step 1: $ cat f10 -> exit 0 (succeeded; it printed nothing)\n" in text
+    assert "round 1, step 2: $ cat f11 -> exit 0\n  small output" in text
+
+
+def test_a_silent_failure_keeps_its_plain_status():
+    step = _cmd("false", 0)
+    result = {"stdout": "", "stderr": "", "returncode": 1}
+    rec = {"step": step, "status": "failed", "result": result}
+    text = format_observations([Round(1, [step], records=[rec])])
+    assert text.endswith("-> exit 1")
+
+
+def test_a_silent_file_write_shows_its_content_and_keeps_plain_status(tmp_path):
+    path = tmp_path / "x.c"
+    args = {"path": str(path), "content": "int main;"}
+    step = {"id": "step_0", "tool": "file_write", "args": args}
+    rec = {"step": step, "status": "ok", "result": {"stdout": "", "stderr": "", "returncode": 0}}
+    text = format_observations([Round(1, [step], records=[rec])])
+    assert "-> exit 0\n  the file now holds:\n  int main;" in text
 
 
 def test_one_output_keeps_its_head_and_tail():
