@@ -22,6 +22,12 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest]
         python-version: ["3.10", "3.14"]
+        # macOS on one Python only: about 1 in 6 macOS jobs never got a
+        # runner and was cancelled from the queue after 15 minutes (#77).
+        # 3.10 is still tested on Ubuntu and Fedora.
+        exclude:
+          - os: macos-latest
+            python-version: "3.10"
 
     steps:
       - name: Checkout

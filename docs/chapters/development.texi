@@ -522,8 +522,11 @@ without a live Ollama server.
 
 @item Continuous integration
 GitHub Actions (@file{.github/workflows/ci.yml}) runs @command{make check}
-on Ubuntu and macOS (oldest and newest supported Python) and on Fedora for
-every push and pull request.  A second workflow
+on Ubuntu (oldest and newest supported Python), on macOS (newest) and on
+Fedora for every push and pull request.  macOS runs one Python only: about
+one macOS job in six got no runner and was cancelled from the queue after
+15 minutes, without running.  Such a job is re-run once; if it again gets
+no runner, the pull request is merged with a note saying so.  A second workflow
 (@file{.github/workflows/weekly.yml}) runs @command{make check} every
 Monday and on request, on the newest releases of the dependencies, the
 newest Python release and the next Python pre-release.  When a leg fails it opens one issue titled
