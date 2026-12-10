@@ -33,6 +33,7 @@ nobase_python_PYTHON = \
 	codebud/fsutil.py \
 	codebud/gitsafe.py \
 	codebud/globbing.py \
+	codebud/grounding.py \
 	codebud/integrity.py \
 	codebud/isolation.py \
 	codebud/llm_stub.py \
