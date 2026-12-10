@@ -87,6 +87,32 @@ class TestPromptContent:
         prompt = planner._build_prompt("do something")
         assert "No dangerous commands" in prompt
 
+    def test_ask_mode_safety_block_is_unchanged(self):
+        """The lists are enforced outside full-auto: the old wording stays."""
+        for mode in ("ask", "auto", "plan", "edit"):
+            safety = _make_safety()
+            safety.mode = mode
+            prompt = LLMPlanner(_make_registry(), safety)._build_prompt("x")
+            assert (
+                "AVAILABLE TOOLS:\n- file_write: a tool\n  When to use: use me\n"
+                "- file_read: a tool\n  When to use: use me\n"
+                "- command: a tool\n  When to use: use me\n"
+                "- patch: a tool\n  When to use: use me\n\n"
+                "SAFETY RULES (commands violating these will be rejected):\n"
+                "No dangerous commands.\n\nRESPONSE FORMAT:\n"
+            ) in prompt
+
+    def test_full_auto_says_what_is_stopped_not_an_allow_list(self):
+        safety = _make_safety()
+        safety.mode = "full-auto"
+        prompt = LLMPlanner(_make_registry(), safety)._build_prompt("x")
+        assert "will be rejected" not in prompt
+        assert "No dangerous commands." not in prompt  # the allow-list text
+        assert "SAFETY RULES (full-auto):" in prompt
+        for stopped in ("force pushes", "sudo", "undeclared package installs"):
+            assert stopped in prompt
+        assert prompt.count("force pushes") == 1  # said once, not in MODE too
+
     def test_user_message_in_prompt(self):
         planner = LLMPlanner(_make_registry(), _make_safety())
         prompt = planner._build_prompt("my unique request xyz")

@@ -33,21 +33,37 @@ def step_allowed(mode: str, step: dict[str, Any]) -> bool:
     return True
 
 
+# What the planner prompt says in full-auto instead of the allow-lists,
+# which full-auto does not enforce (the one place the stops are listed).
+FULL_AUTO_RULES = (
+    "Any program may run; there is no list of allowed commands. Commands run without "
+    "a shell (pipes between programs work). Deleting or overwriting files that existed "
+    "before this session, force pushes, sudo, undeclared package installs and similar "
+    "risky steps are stopped unless the user's request names the target."
+)
+
+
+def safety_block(mode: str, rules: str) -> str:
+    """The planner prompt's safety section for ``mode``.
+
+    ``rules`` is the safety engine's allow-list text. It is enforced in
+    every mode but full-auto, whose section says what is stopped instead.
+    The text for the other modes is unchanged.
+    """
+    if mode == "full-auto":
+        return f"SAFETY RULES (full-auto):\n{FULL_AUTO_RULES}"
+    return f"SAFETY RULES (commands violating these will be rejected):\n{rules}"
+
+
 def prompt_note(mode: str) -> str:
     """Text added to the planner prompt for ``mode`` ('' if none).
 
     Only edit and full-auto add text, so the prompt (and Ollama's cached
-    prefix) is unchanged in ask, auto and plan modes. Full-auto says that
-    the command lists do not limit it.
+    prefix) is unchanged in ask, auto and plan modes. Full-auto's note is short:
+    the safety section says what its policy stops.
     """
     if mode == "full-auto":
-        return (
-            "MODE: full-auto. Any program may run, not only the listed commands; "
-            "still without a shell (pipes between programs work). Deleting or overwriting files "
-            "that existed before this session, force pushes, sudo, undeclared package "
-            "installs and similar risky steps are stopped unless the user's request names "
-            "the target.\n\n"
-        )
+        return "MODE: full-auto: steps run without asking the user.\n\n"
     if mode == "edit":
         return (
             f"MODE: edit. Only these tools may be used: {', '.join(EDIT_TOOLS)}. "

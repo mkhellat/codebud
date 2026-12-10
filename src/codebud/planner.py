@@ -34,7 +34,7 @@ from typing import Any
 
 from . import cmdline, persona, profiles
 from .llm_stub import PLAN_MAX_TOKENS, LLMUnavailable, call_llm, last_end, num_ctx
-from .modes import prompt_note, step_allowed
+from .modes import prompt_note, safety_block, step_allowed
 
 logger = logging.getLogger(__name__)
 
@@ -454,7 +454,9 @@ User: "what does the -r flag of grep do?"
         cache still covers it in every round of a turn.
         """
         tool_descriptions = self.tool_registry.describe_tools()
-        safety_rules = self.safety_engine.describe_rules()
+        safety_section = safety_block(
+            getattr(self.safety_engine, "mode", ""), self.safety_engine.describe_rules()
+        )
         history_block = self._format_history(history)
         mode_block = prompt_note(getattr(self.safety_engine, "mode", "")) + profiles.prompt_note()
         model = persona.model_fact()
@@ -478,8 +480,7 @@ CRITICAL RULES:
 AVAILABLE TOOLS:
 {tool_descriptions}
 
-SAFETY RULES (commands violating these will be rejected):
-{safety_rules}
+{safety_section}
 
 RESPONSE FORMAT:
 {{"status": "ok", "plan": [{{"id": "step_0", "description": "...", "tool": "...", "args": {{...}}}}]}}
