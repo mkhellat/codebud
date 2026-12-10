@@ -523,8 +523,13 @@ without a live Ollama server.
 @item Continuous integration
 GitHub Actions (@file{.github/workflows/ci.yml}) runs @command{make check}
 on Ubuntu and macOS (oldest and newest supported Python) and on Fedora for
-every push and pull request.  The Codeberg repository is a mirror and runs
-no CI of its own.
+every push and pull request.  A second workflow
+(@file{.github/workflows/weekly.yml}) runs @command{make check} every
+Monday and on request, on the newest releases of the dependencies, the
+newest Python release and the next Python pre-release.  When a leg fails it opens one issue titled
+``weekly CI failing'' (label @code{weekly-ci}), comments on it while the
+failure lasts, and closes it when the run passes again.  The Codeberg
+repository is a mirror and runs no CI of its own.
 @end table
 
 

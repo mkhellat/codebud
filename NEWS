@@ -319,7 +319,9 @@ a safety policy you can read and change.
 
   GNU Autotools (./bootstrap, ./configure, make, make check, make
   install) or pip; a Texinfo manual (info and HTML).  CI builds and
-  tests on Ubuntu, macOS and Fedora.
+  tests on Ubuntu, macOS and Fedora.  A weekly run also tests the newest
+  dependency releases, the newest Python release and the next Python
+  pre-release, and opens an issue when it fails.
 
 ** Known limitations
 
