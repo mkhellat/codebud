@@ -433,12 +433,17 @@ def call_llm_answer(
     *,
     on_chunk: Callable[[str], None] | None = None,
     mode: str = "",
+    note: str = "",
 ) -> str:
     """The answer to the request from the turn's results, as plain text:
     the same answer-shaped prompt with ANSWER_INSTRUCTION, no schema.  Used
     after an assessment said "answer", and as the turn's last call when no
-    round is left."""
-    prompt = answer_prompt(user_message, observations, history, ANSWER_INSTRUCTION, mode=mode)
+    round is left.  ``note``: step results a draft answer contradicted
+    (codebud/contradiction.py), shown right above the instruction when the
+    answer is asked for once more."""
+    prompt = answer_prompt(
+        user_message, observations, history, ANSWER_INSTRUCTION, mode=mode, note=note
+    )
     return call_llm(prompt, on_chunk=on_chunk, max_tokens=ANSWER_MAX_TOKENS).strip()
 
 
@@ -573,9 +578,12 @@ def answer_prompt(
     *,
     draft: str = "",
     mode: str = "",
+    note: str = "",
 ) -> str:
     """The answer-shaped prompt: identity, history, observations, request,
-    then (for a review) the draft answer, and the instruction."""
+    then (for a review) the draft answer, (for an answer asked for again)
+    the note on step results a draft contradicted, and the instruction.
+    Without a draft or a note, nothing of either is in the prompt."""
     history_lines = ""
     if history:
         history_lines = "\n".join(f"{t['role'].capitalize()}: {t['content']}" for t in history[-6:])
@@ -590,9 +598,10 @@ def answer_prompt(
             "END OF OBSERVATIONS\n\n"
         )
     draft_block = f"DRAFT ANSWER:\n{draft}\nEND OF DRAFT ANSWER\n\n" if draft else ""
+    note_block = f"NOTE (from this turn's steps): {note}\n\n" if note else ""
     return (
         f"{identity_block(mode)}\n\n{history_lines}{block}User: {user_message}\n\n"
-        f"{draft_block}{instruction}\nAssistant:"
+        f"{draft_block}{note_block}{instruction}\nAssistant:"
     )
 
 

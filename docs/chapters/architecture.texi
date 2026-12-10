@@ -282,6 +282,37 @@ had judged the listing enough (issue #80), and asked whether a result
 shows a claim, the model could not tell reliably (issue #64).
 
 @item
+@strong{Contradiction check} (@code{codebud/contradiction.py}): a draft
+that passes the content-read check is checked, again without a model
+call, against this turn's step records (status, exit code, output).
+Three kinds of claim are decided by the records alone: a directory said
+to be empty (@samp{@var{dir} is empty}, @samp{there are no files in
+@var{dir}}) whose last successful listing (@command{ls}, @command{tree},
+@command{find -maxdepth}) printed entries; a file said to exist
+(@samp{there is a @var{file}}, @samp{@var{file} exists}) that every step
+found missing (@samp{File not found}, @samp{No such file or directory})
+and no step wrote, read or listed; and a build failure said to remain
+(@samp{still}, @samp{needs to}, @samp{is missing}, @samp{fails} with
+@samp{build}, @samp{compile}, @samp{link} or a @option{-l} flag) when the
+turn's last build (@command{gcc}, @command{make}, @command{cargo build},
+@dots{}) exited 0.  Code blocks, questions, advice and conditions
+(@samp{should make sure @var{file} exists}, @samp{if @dots{}}),
+negations, past tense and a success stated in the same sentence are not
+claims.  On a finding the answer call is asked once more, with the
+deciding step results quoted right above its instruction
+(@samp{NOTE (from this turn's steps): step "round 1, step 1: $ ls" listed
+alpha, papers, work.}), and its answer becomes the draft; no planner
+round is started, since the evidence is already in the observations.  A
+failed or empty retry keeps the draft.  This retry and the content-read
+check's round are one allowance per turn: after either, findings are
+only recorded in @code{TurnResult.contradicted}, as they are for the final
+call's answer.  The answer text is never edited.  A 3B model answered
+``The current directory is empty.'' after a listing of it printed three
+directories (issue #61), and asked for the @option{-lm} flag after the
+build with it had exited 0; neither the 3B nor the 7B model caught such
+contradictions when asked (issue #64, at most 3 of 7); issue #82.
+
+@item
 @strong{Review} (@code{AgentCore.review_round()}, medium and high effort):
 once an assessment or the final call has given a draft answer, one call
 with the answering prompt plus the draft and the instruction to check it
@@ -835,6 +866,7 @@ src/codebud/                   the package
 ├── gitsafe.py         run git without the repository running programs
 ├── globbing.py        expand glob patterns (commands, file_read), POSIX-style, no shell
 ├── grounding.py       does a draft answer describe a file no step read?
+├── contradiction.py   does a draft answer contradict the turn's step results?
 ├── crypto.py          age encryption at rest: passphrase-sealed key
 ├── integrity.py       pinned manifest: model digests, binary hashes
 ├── encrypt_existing.py  encrypt older plaintext; originals backed up

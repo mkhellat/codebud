@@ -30,6 +30,15 @@ a safety policy you can read and change.
   described files it never opened.  This happens at most once per turn;
   the last round's answer is delivered as it is.
 
+  An answer that states the opposite of what the turn's own steps showed
+  is no longer delivered at once: a directory called empty after its
+  listing printed entries, a file said to exist after every step found
+  it missing, or a build failure said to remain after the last build
+  succeeded.  The model writes the answer once more, with those step
+  results quoted above the request for it.  This shares the once-per-turn
+  limit with the unread-file check above; the last round's answer is
+  delivered as it is.
+
   After a round of steps, the model now sees the forms it can answer
   in (an answer, or what is still missing; for the review: confirmed,
   revised or more).  Before, only the output schema held them, and the

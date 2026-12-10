@@ -303,6 +303,7 @@ class AgentCore:
         observations: str,
         *,
         final: bool = False,
+        note: str = "",
         on_chunk: Callable[[str], None] | None = None,
     ) -> dict[str, Any]:
         """After a round's steps ran: an answer-shaped model call (not the
@@ -310,8 +311,10 @@ class AgentCore:
         answer the request; if they do, a second call writes the answer as
         plain text ({"status": "answer", "answer"}); if not, a second, plain
         call says what is still missing ({"status": "more", "missing"}).
-        ``final``: no decision, only the plain answer.  Unusable output is
-        {"status": "assess_error"}."""
+        ``final``: no decision, only the plain answer.  ``note``: for the
+        plain answer, step results a draft answer contradicted
+        (contradiction.py), shown above its instruction.  Unusable output
+        is {"status": "assess_error"}."""
         history = self._history[:-1]
         mode = self.safety.mode
         try:
@@ -333,7 +336,7 @@ class AgentCore:
                         return {"status": "more", "missing": note}
                     return {"status": "assess_error", "error": "the model's note was empty"}
             text = call_llm_answer(
-                request, observations, history=history, on_chunk=on_chunk, mode=mode
+                request, observations, history=history, on_chunk=on_chunk, mode=mode, note=note
             )
         except LLMUnavailable as exc:
             return {"status": "llm_unavailable", "error": str(exc)}

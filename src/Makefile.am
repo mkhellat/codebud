@@ -25,6 +25,7 @@ nobase_python_PYTHON = \
 	codebud/cmdline.py \
 	codebud/confine.py \
 	codebud/core.py \
+	codebud/contradiction.py \
 	codebud/crypto.py \
 	codebud/effort.py \
 	codebud/encrypt_existing.py \
