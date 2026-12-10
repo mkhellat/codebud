@@ -45,6 +45,16 @@ is reviewed again, so at most once per round; otherwise the draft stands).
 An unusable review keeps the draft. The final call's answer is reviewed
 too, but its "more" never starts a round.
 
+Before a draft answer (an assessment's, or the planner's reply) is
+reviewed or delivered, it is checked without a model (codebud/grounding.py,
+#78): a project file whose content it describes must have been read,
+written or patched by a step that succeeded, in this turn or an earlier
+one, or been in this turn's project context. If not, the draft is not
+delivered: the next planner round is told "still missing: a read of
+<files>". At most once per turn, so a wrong finding costs one round at
+most; the final call's answer is delivered unchanged, its findings only
+recorded (TurnResult.unread).
+
 The loop only decides; it neither prints nor asks. The caller passes
 ``execute`` (approve and run one round's steps: codebud.cli.steps
 RoundRunner) and, optionally, ``think`` (wrap a model call, e.g. in a
@@ -62,7 +72,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from . import redact
+from . import grounding, redact
 from .llm_stub import num_ctx
 
 # Control characters in a step's target, written as they are in the
@@ -222,6 +232,10 @@ class TurnResult:
     reply: str = ""
     error: str = ""
     rounds: list[Round] = field(default_factory=list)
+    # Project files the delivered answer describes and no step read
+    # (grounding.py), when it was delivered anyway: the check had already
+    # asked for its one round this turn, or no round was left.
+    unread: list[str] = field(default_factory=list)
 
     def records(self) -> list[dict[str, Any]]:
         """Every step record of the turn, round after round."""
@@ -503,6 +517,19 @@ def run_turn(
             lambda on_chunk: agent.review_round(state["request"], obs, draft, on_chunk=on_chunk),
         )
 
+    def unread(text: str) -> bool:
+        """Whether ``text`` describes project files no step read, found the
+        first time this turn: the next planner round is then asked for the
+        reads (grounding.py).  Later findings are only recorded."""
+        found = grounding.turn_unread(agent, turn.rounds, text)
+        if found and not state.get("unread_asked"):
+            state["unread_asked"] = True
+            after = f"after round {turn.rounds[-1].number}" if turn.rounds else "before any round"
+            pending[:] = [f"{after}, still missing: {_unread_note(found)}"]
+            return True
+        turn.unread = found
+        return False
+
     seen: list[str] = []
     presented = False
     while (
@@ -512,7 +539,10 @@ def run_turn(
         out = ask()
         status = out.get("status")
         if status == "reply":
-            return _finish(agent, turn, "reply", reply=str(out.get("reply", "")))
+            reply = str(out.get("reply", ""))
+            if unread(reply):
+                continue  # not delivered: the next round is asked for the reads
+            return _finish(agent, turn, "reply", reply=reply)
         if status == "llm_unavailable":
             return _finish(agent, turn, str(status), error=str(out.get("error", "")))
         number = len(turn.rounds) + 1
@@ -552,6 +582,8 @@ def run_turn(
         verdict = assess(final=False)
         if verdict.get("status") == "answer":
             draft = str(verdict.get("answer", ""))
+            if unread(draft):
+                continue  # rounds remain: the loop's condition
             if not budget.review:
                 return _finish(agent, turn, "reply", reply=draft)
             checked = review(draft)
@@ -567,6 +599,12 @@ def run_turn(
         if verdict.get("status") == "more":
             pending[:] = [f"after round {number}, still missing: {_one_line(verdict['missing'])}"]
     return _final_round(agent, turn, assess, review if budget.review else None)
+
+
+def _unread_note(files: list[str]) -> str:
+    """What the planner round after a draft that describes unread project
+    files is told is missing (grounding.py, #78)."""
+    return f"a read of {', '.join(files)} (the draft answer describes them; no step read them)"
 
 
 # Asked of the round after one that wrote or patched a file.  A 3B model
@@ -605,6 +643,10 @@ def _final_round(agent, turn: TurnResult, assess, review=None) -> TurnResult:
         draft = str(out.get("answer", ""))
         if review is not None:
             draft = _reviewed(draft, review(draft))
+        # No round is left to read a file the answer describes: it is
+        # delivered as it is (changing it would filter the model's output),
+        # and the finding is recorded.
+        turn.unread = grounding.turn_unread(agent, turn.rounds, draft)
         return _finish(agent, turn, "reply", reply=draft)
     if status == "llm_unavailable":
         return _finish(agent, turn, "llm_unavailable", error=str(out.get("error", "")))

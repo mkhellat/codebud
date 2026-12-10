@@ -24,6 +24,12 @@ a safety policy you can read and change.
 
   Chat ends on quit, exit, q, /exit, /quit or Ctrl-D.
 
+  An answer that describes a project file no step read is no longer
+  delivered at once: the model gets one more round, told to read the
+  file first.  A small model had listed two directories and then
+  described files it never opened.  This happens at most once per turn;
+  the last round's answer is delivered as it is.
+
   After a round of steps, the model now sees the forms it can answer
   in (an answer, or what is still missing; for the review: confirmed,
   revised or more).  Before, only the output schema held them, and the

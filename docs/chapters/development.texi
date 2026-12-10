@@ -50,7 +50,8 @@ tests/
 │                                prompt prefix, bounded, masked), refused
 │                                and invalid plans as observations, budget,
 │                                assessment after a round, final answer call,
-│                                no-progress stop, history,
+│                                no-progress stop, history, the
+│                                content-read check (once per turn),
 │                                approval per mode, run and chat rendering,
 │                                identity facts
 ├── test_backend.py             explicit backend, no OpenAI fallback,
@@ -95,6 +96,10 @@ tests/
 ├── test_globbing.py             glob expansion (quoting, no match, dotfiles,
 │                                cap, display, file_read patterns); every
 │                                check sees the expansion
+├── test_grounding.py            content claims in an answer (not code,
+│                                proposals, negations, directory sentences,
+│                                system headers) and the reads, writes,
+│                                history lines and context that ground them
 ├── test_integrity.py            integrity manifest: pin, damaged file,
 │                                changed model/binary, PATH, symlinks
 ├── test_integrity_cli.py        integrity pin/verify/show: what is pinned,

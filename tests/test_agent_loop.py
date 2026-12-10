@@ -1160,3 +1160,127 @@ def test_the_missing_note_comes_from_a_plain_call(agent, model):
     assert llm_stub.ASSESS_INSTRUCTION not in model["note_prompts"][0]
     assert "still missing: link the math library" in model["prompts"][1]
     assert model["assess_schemas"][0] is llm_stub.ASSESS_SCHEMA
+
+
+# -- a draft that describes a file no step read (grounding.py, #78) -----------
+
+UNREAD_CLAIM = "alpha/notes.txt contains notes about the trip to the coast."
+
+
+def _read(path, n=0):
+    return {
+        "status": "ok",
+        "plan": [
+            {"id": f"step_{n}", "description": "read", "tool": "file_read", "args": {"path": path}}
+        ],
+    }
+
+
+@pytest.fixture
+def project(tmp_path):
+    (tmp_path / "alpha").mkdir()
+    (tmp_path / "alpha" / "notes.txt").write_text("trip notes\n")
+    return tmp_path
+
+
+NOTE = (
+    "after round 1, still missing: a read of alpha/notes.txt "
+    "(the draft answer describes them; no step read them)"
+)
+
+
+def test_a_draft_describing_an_unread_file_gets_one_more_round(agent, model, project):
+    _stub_executor(agent)
+    model["queue"] = [_plan("ls -R"), _read("alpha/notes.txt")]
+    model["assess"] = [_answer(UNREAD_CLAIM), _answer("alpha/notes.txt says: trip notes.")]
+    turn, _runner, _ = _turn(agent, "what do the files say?", budget=LoopBudget(rounds=3))
+    assert turn.reply == "alpha/notes.txt says: trip notes."
+    assert agent.ran == ["ls -R", "alpha/notes.txt"]
+    assert NOTE in model["prompts"][1]
+    assert turn.unread == []
+    # the note is for the planner round only
+    assert all("still missing" not in p for p in model["assess_prompts"])
+
+
+def test_a_second_finding_in_the_turn_is_delivered_and_recorded(agent, model, project):
+    _stub_executor(agent)
+    model["queue"] = [_plan("ls -R"), _plan("ls -la alpha")]
+    model["assess"] = [_answer(UNREAD_CLAIM), _answer(UNREAD_CLAIM)]
+    turn, _runner, _ = _turn(agent, "what do the files say?", budget=LoopBudget(rounds=3))
+    assert (turn.status, turn.reply) == ("reply", UNREAD_CLAIM)
+    assert len(model["prompts"]) == 2
+    assert turn.unread == ["alpha/notes.txt"]
+
+
+def test_the_same_plan_after_a_finding_ends_with_the_final_answer(agent, model, project):
+    _stub_executor(agent)
+    model["queue"] = [_plan("ls -R"), _plan("ls -R")]
+    model["assess"] = [_answer(UNREAD_CLAIM), _answer(UNREAD_CLAIM)]
+    turn, _runner, notices = _turn(agent, budget=LoopBudget(rounds=3))
+    assert (turn.status, turn.reply) == ("reply", UNREAD_CLAIM)
+    assert agent.ran == ["ls -R"] and any("same plan" in n for n in notices)
+    assert turn.unread == ["alpha/notes.txt"]
+
+
+def test_the_final_answer_is_delivered_unchanged_and_recorded(agent, model, project):
+    _stub_executor(agent)
+    model["queue"] = [_plan("ls -R")]
+    model["assess"] = [_answer(UNREAD_CLAIM)]
+    turn, _runner, _ = _turn(agent, "what do the files say?", budget=LoopBudget(rounds=1))
+    assert (turn.status, turn.reply) == ("reply", UNREAD_CLAIM)
+    assert turn.unread == ["alpha/notes.txt"]
+    assert agent.get_history()[-1]["content"].endswith(UNREAD_CLAIM)
+
+
+def test_a_grounded_draft_is_delivered_at_once(agent, model, project):
+    _stub_executor(agent)
+    model["queue"] = [_read("alpha/notes.txt")]
+    model["assess"] = [_answer(UNREAD_CLAIM)]
+    turn, _runner, _ = _turn(agent, budget=LoopBudget(rounds=3))
+    assert turn.reply == UNREAD_CLAIM and turn.unread == []
+    assert len(model["prompts"]) == 1
+
+
+def test_a_reply_describing_an_unread_file_is_not_delivered(agent, model, project):
+    _stub_executor(agent)
+    model["queue"] = [_reply(UNREAD_CLAIM), _read("alpha/notes.txt")]
+    model["assess"] = [_answer("alpha/notes.txt says: trip notes.")]
+    turn, _runner, _ = _turn(agent, "what does alpha/notes.txt say?")
+    assert turn.reply == "alpha/notes.txt says: trip notes."
+    assert agent.ran == ["alpha/notes.txt"]
+    assert "before any round, still missing: a read of alpha/notes.txt" in model["prompts"][1]
+
+
+def test_a_second_reply_is_delivered_so_a_reply_cannot_loop(agent, model, project):
+    _stub_executor(agent)
+    model["queue"] = [_reply(UNREAD_CLAIM), _reply(UNREAD_CLAIM)]
+    turn, _runner, _ = _turn(agent, "what does alpha/notes.txt say?")
+    assert (turn.status, turn.reply) == ("reply", UNREAD_CLAIM)
+    assert len(model["prompts"]) == 2 and agent.ran == []
+    assert turn.unread == ["alpha/notes.txt"]
+
+
+def test_a_reply_after_an_earlier_turn_read_the_file_is_delivered(agent, model, project):
+    _stub_executor(agent)
+    model["queue"] = [_read("alpha/notes.txt"), _reply(UNREAD_CLAIM)]
+    model["assess"] = [_answer("It holds trip notes.")]
+    _turn(agent, "read alpha/notes.txt")
+    turn, _runner, _ = _turn(agent, "what was in it again?")
+    assert turn.reply == UNREAD_CLAIM and turn.unread == []
+    assert len(model["prompts"]) == 2
+
+
+def test_a_reply_from_this_turns_project_context_is_delivered(
+    agent, model, project, monkeypatch
+):
+    from codebud.rag.chunker import Chunk
+    from codebud.rag.search import Hit
+
+    hit = Hit(Chunk("alpha/notes.txt", 1, 1, None, "text", "trip notes"), 1.0)
+    monkeypatch.setattr("codebud.core.retrieve", lambda *a, **k: [hit])
+    agent._rag = True
+    _stub_executor(agent)
+    model["queue"] = [_reply(UNREAD_CLAIM)]
+    turn, _runner, _ = _turn(agent, "what does alpha/notes.txt say?")
+    assert turn.reply == UNREAD_CLAIM and turn.unread == []
+    assert len(model["prompts"]) == 1
