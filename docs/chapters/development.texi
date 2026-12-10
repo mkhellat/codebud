@@ -51,8 +51,10 @@ tests/
 │                                and invalid plans as observations, budget,
 │                                assessment after a round, final answer call,
 │                                no-progress stop, history, the
-│                                content-read check (once per turn),
-│                                approval per mode, run and chat rendering,
+│                                content-read check (once per turn), the
+│                                contradiction check (one answer retry,
+│                                shared with it), approval per mode, run
+│                                and chat rendering,
 │                                identity facts
 ├── test_backend.py             explicit backend, no OpenAI fallback,
 │                                llm_unavailable, doctor
@@ -69,6 +71,12 @@ tests/
 │                                for a session only; evidence commands; pin
 ├── test_confine.py              file tools: project-only writes, no .git/
 │                                .codebud/, no secret reads, symlinks, display
+├── test_contradiction.py        claims the turn's steps contradict: an
+│                                empty directory a listing showed entries
+│                                of, a missing file said to exist, a build
+│                                failure after the last build exited 0; not
+│                                code, questions, advice, negations, past
+│                                tense
 ├── test_core.py                 AgentCore: models, /compact, context usage
 ├── test_crypto.py               age key: passphrase, lock/unlock, files
 │                                and lines (skips without pyrage)

@@ -55,6 +55,17 @@ delivered: the next planner round is told "still missing: a read of
 most; the final call's answer is delivered unchanged, its findings only
 recorded (TurnResult.unread).
 
+A draft that passes that check is checked, again without a model, for
+claims the turn's own step records contradict (codebud/contradiction.py,
+#82): a directory said to be empty that a listing showed entries of, a
+file said to exist that every step found missing, a build failure said to
+remain after the last build exited 0. If so, the answer call is asked
+once more, with the deciding step results quoted above its instruction,
+and its answer becomes the draft; no planner round is started, since the
+evidence is already in the observations. The two checks share one retry
+per turn: after either has used it, findings are only recorded
+(TurnResult.contradicted), as they are for the final call's answer.
+
 The loop only decides; it neither prints nor asks. The caller passes
 ``execute`` (approve and run one round's steps: codebud.cli.steps
 RoundRunner) and, optionally, ``think`` (wrap a model call, e.g. in a
@@ -72,7 +83,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from . import grounding, redact
+from . import contradiction, grounding, redact
 from .llm_stub import num_ctx
 
 # Control characters in a step's target, written as they are in the
@@ -236,6 +247,10 @@ class TurnResult:
     # (grounding.py), when it was delivered anyway: the check had already
     # asked for its one round this turn, or no round was left.
     unread: list[str] = field(default_factory=list)
+    # The step results the delivered answer contradicts (contradiction.py:
+    # the evidence of each finding), when it was delivered anyway: the
+    # turn's one check retry was used, or it is the final call's answer.
+    contradicted: list[str] = field(default_factory=list)
 
     def records(self) -> list[dict[str, Any]]:
         """Every step record of the turn, round after round."""
@@ -517,18 +532,45 @@ def run_turn(
             lambda on_chunk: agent.review_round(state["request"], obs, draft, on_chunk=on_chunk),
         )
 
+    # The checks of a draft (grounding.py, contradiction.py) share one
+    # retry per turn: state["check_retry_used"].
+
     def unread(text: str) -> bool:
-        """Whether ``text`` describes project files no step read, found the
-        first time this turn: the next planner round is then asked for the
-        reads (grounding.py).  Later findings are only recorded."""
+        """Whether ``text`` describes project files no step read, found
+        while the turn's check retry is unused: the next planner round is
+        then asked for the reads (grounding.py).  Later findings are only
+        recorded."""
         found = grounding.turn_unread(agent, turn.rounds, text)
-        if found and not state.get("unread_asked"):
-            state["unread_asked"] = True
+        if found and not state.get("check_retry_used"):
+            state["check_retry_used"] = True
             after = f"after round {turn.rounds[-1].number}" if turn.rounds else "before any round"
             pending[:] = [f"{after}, still missing: {_unread_note(found)}"]
             return True
         turn.unread = found
         return False
+
+    def contradicted(text: str) -> str:
+        """``text``, or, when it states what this turn's step results
+        contradict and the turn's check retry is unused, the answer call's
+        answer asked for once more with those results quoted above its
+        instruction (contradiction.py).  A failed or empty retry keeps
+        ``text``.  Findings in what is returned are recorded."""
+        found = contradiction.contradictions(text, turn.rounds)
+        if found and not state.get("check_retry_used"):
+            state["check_retry_used"] = True
+            obs, note = observations(), contradiction.note(found)
+            again = think(
+                "checking the answer",
+                lambda on_chunk: agent.assess_round(
+                    state["request"], obs, final=True, note=note, on_chunk=on_chunk
+                ),
+            )
+            if again.get("status") == "answer" and str(again.get("answer", "")).strip():
+                text = str(again["answer"])
+                found = contradiction.contradictions(text, turn.rounds)
+                turn.unread = grounding.turn_unread(agent, turn.rounds, text)
+        turn.contradicted = [f.evidence for f in found]
+        return text
 
     seen: list[str] = []
     presented = False
@@ -542,7 +584,7 @@ def run_turn(
             reply = str(out.get("reply", ""))
             if unread(reply):
                 continue  # not delivered: the next round is asked for the reads
-            return _finish(agent, turn, "reply", reply=reply)
+            return _finish(agent, turn, "reply", reply=contradicted(reply))
         if status == "llm_unavailable":
             return _finish(agent, turn, str(status), error=str(out.get("error", "")))
         number = len(turn.rounds) + 1
@@ -584,6 +626,7 @@ def run_turn(
             draft = str(verdict.get("answer", ""))
             if unread(draft):
                 continue  # rounds remain: the loop's condition
+            draft = contradicted(draft)
             if not budget.review:
                 return _finish(agent, turn, "reply", reply=draft)
             checked = review(draft)
@@ -647,6 +690,7 @@ def _final_round(agent, turn: TurnResult, assess, review=None) -> TurnResult:
         # delivered as it is (changing it would filter the model's output),
         # and the finding is recorded.
         turn.unread = grounding.turn_unread(agent, turn.rounds, draft)
+        turn.contradicted = [f.evidence for f in contradiction.contradictions(draft, turn.rounds)]
         return _finish(agent, turn, "reply", reply=draft)
     if status == "llm_unavailable":
         return _finish(agent, turn, "llm_unavailable", error=str(out.get("error", "")))
