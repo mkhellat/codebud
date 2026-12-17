@@ -168,7 +168,8 @@ is a mirror and runs no CI of its own.
 
 ## Documentation
 
-The full manual lives in `docs/` and is written in GNU Texinfo. What
+The full manual is online at <https://mkhellat.github.io/codebud/>, built
+from the GNU Texinfo sources in `docs/` on every docs change. What
 changed in each release is in [NEWS](https://github.com/mkhellat/codebud/blob/main/NEWS); versions follow
 [Semantic Versioning](https://semver.org) (0.x while the interface may still
 change).
