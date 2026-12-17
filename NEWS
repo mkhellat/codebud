@@ -335,8 +335,10 @@ a safety policy you can read and change.
   GNU Autotools (./bootstrap, ./configure, make, make check, make
   install) or pip; a Texinfo manual (info and HTML).  CI builds and
   tests on Ubuntu, macOS and Fedora.  A weekly run also tests the newest
-  dependency releases, the newest Python release and the next Python
-  pre-release, and opens an issue when it fails.
+  dependency releases, the newest Python release, the next Python
+  pre-release and FreeBSD, and opens an issue when it fails.  The
+  installation chapter says what FreeBSD needs beyond the base system
+  (git, and Python's sqlite3 module, which is a separate package there).
 
 ** Known limitations
 
