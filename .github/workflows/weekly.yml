@@ -60,10 +60,46 @@ jobs:
           make
           make check
 
+  freebsd:
+    # No GitHub runner runs FreeBSD: a community action boots a FreeBSD VM
+    # in a Linux runner (#3).  Pinned to the commit of release v1.6.0.
+    # Plain make, as a FreeBSD user would run it, with FreeBSD's default
+    # Python and its packages.  pyrage has no FreeBSD package; the tests
+    # that need it are skipped.
+    name: make check (FreeBSD 15)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: bootstrap, configure, make, make check in a FreeBSD VM
+        uses: vmactions/freebsd-vm@811efaaac0668df8bfb8308c3ec997b5ab50037b  # v1.6.0
+        with:
+          release: "15.0"
+          usesh: true
+          sync: rsync
+          copyback: false
+          prepare: |
+            pkg install -y autoconf automake texinfo git python3
+            # The packages' prefix follows FreeBSD's default Python
+            # (python3 depends on e.g. python312 -> py312-...).
+            fl="$(pkg query '%dn' python3 | grep '^python3' | sed 's/^python/py/')"
+            pkg install -y "$fl-pip" "$fl-requests" "$fl-prompt-toolkit" \
+              "$fl-pytest" "$fl-numpy" "$fl-sqlite3"
+          run: |
+            freebsd-version
+            python3 --version
+            ./bootstrap
+            ./configure PYTHON="$(command -v python3)"
+            make
+            make check
+
   report:
     name: report
-    needs: check
-    if: always()
+    needs: [check, freebsd]
+    # Only for main: a trial run of a branch opens no issue.
+    if: always() && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -74,7 +110,8 @@ jobs:
       GH_REPO: ${{ github.repository }}
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
       SHA: ${{ github.sha }}
-      CHECK_RESULT: ${{ needs.check.result }}
+      # failure if any job failed; success only if both succeeded.
+      CHECK_RESULT: ${{ (needs.check.result == 'failure' || needs.freebsd.result == 'failure') && 'failure' || ((needs.check.result == 'success' && needs.freebsd.result == 'success') && 'success' || 'other') }}
     steps:
       - name: Open, update or close the tracking issue
         env:

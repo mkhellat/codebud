@@ -542,7 +542,8 @@ one macOS job in six got no runner and was cancelled from the queue after
 no runner, the pull request is merged with a note saying so.  A second workflow
 (@file{.github/workflows/weekly.yml}) runs @command{make check} every
 Monday and on request, on the newest releases of the dependencies, the
-newest Python release and the next Python pre-release.  When a leg fails it opens one issue titled
+newest Python release and the next Python pre-release, and on FreeBSD
+(in a FreeBSD virtual machine, since GitHub has no FreeBSD runners).  When a leg fails it opens one issue titled
 ``weekly CI failing'' (label @code{weekly-ci}), comments on it while the
 failure lasts, and closes it when the run passes again.  The Codeberg
 repository is a mirror and runs no CI of its own.
