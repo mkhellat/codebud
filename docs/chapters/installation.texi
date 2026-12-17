@@ -71,6 +71,17 @@ Required if you want to install or run the OpenClaw gateway CLI
 (@command{openclaw}).  Not needed to run Codebud on its own.
 @end table
 
+On FreeBSD, Python's @code{sqlite3} module, which Codebud needs, is a
+separate package, and the base system has no @command{git}:
+
+@example
+pkg install git python3 py3@var{XY}-sqlite3 py3@var{XY}-pip
+@end example
+
+@noindent
+@var{XY} follows FreeBSD's default Python (@samp{python3 --version}; e.g.@:
+@code{py312-sqlite3} for Python 3.12).
+
 Verify the key tools are present:
 
 @example
@@ -219,7 +230,8 @@ pip install "codebud[rag]"        @r{# from a package index}
 
 @noindent
 Distribution packages work as well (@code{python3-numpy} on Debian and
-Fedora, @code{python-numpy} on Arch, @code{py311-numpy} on FreeBSD).
+Fedora, @code{python-numpy} on Arch, @code{py3@var{XY}-numpy} on FreeBSD,
+where @var{XY} follows FreeBSD's default Python, e.g.@: @code{py312-numpy}).
 
 Encryption at rest with age needs @code{pyrage}, also optional (the
 @command{age} command-line tool is not used: it reads passphrases only
@@ -255,9 +267,9 @@ source .venv/bin/activate
 
 Codebud builds and installs with GNU Autotools.  The generated
 @command{configure} script is portable POSIX @command{sh}; the targets are
-GNU/Linux (Debian/Ubuntu, Fedora/RHEL, Arch), macOS and FreeBSD.  So far the
-build has been verified on Arch Linux only; reports from the other systems
-are welcome.
+GNU/Linux (Debian/Ubuntu, Fedora/RHEL, Arch), macOS and FreeBSD.  CI builds
+and runs @command{make check} on Ubuntu, Fedora and macOS for every change,
+and on FreeBSD every week; development happens on Arch Linux.
 
 @subsection Installing from a checkout
 
